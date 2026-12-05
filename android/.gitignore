@@ -1,0 +1,26 @@
+# Gradle / Android Studio
+.gradle/
+build/
+app/build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.iml
+.idea/
+.kotlin/
+
+# Outputs and signing
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+
+# OS
+.DS_Store
+
+# Agent run artifacts
+claude-run-*.log
+claude-run-*.pid

@@ -9,7 +9,7 @@ The full redesign plan (decisions D1–D16, phases P0–P7 and PHR) is kept outs
 | D1 | iOS display name | The uncommitted "Take Thy Pills" change was not merged. The display name is "Pill Reminder", set as a reviewed two-line change. |
 | D2 | Repository layout | Monorepo. The Android app lives in `android/`, imported with `git filter-repo` and its history kept. |
 | D3 | Personal data | Android commit authors rewritten to the GitHub noreply address. The default condition becomes neutral (empty, set by the user in Settings) in P2. |
-| D4 | Old Android repository | README pointer to this repository, then archived. Its history is not rewritten. `reference/assessment.md` was left out of the import. |
+| D4 | Old Android repository | README pointer to this repository, then archived. Its history is not rewritten. A planning note was left out of the import. |
 | D5 | Legacy directories | Tag `legacy-python-final`, then remove `pill_reminder/` and `pill_reminder_ios/` after the Windows installer fix. |
 | D6 | Windows UI | Single per-user WPF tray app with toasts ("I took them", Snooze). |
 | D7 | Local HTTP API (macOS, Windows) | Opt-in, token required, requests with an `Origin` header rejected. |
@@ -26,5 +26,5 @@ The full redesign plan (decisions D1–D16, phases P0–P7 and PHR) is kept outs
 ## P0 checks (2026-12-15)
 
 - The saved uncommitted `project.pbxproj` diff contained only the two `INFOPLIST_KEY_CFBundleDisplayName = "Take Thy Pills";` lines. It was reverted, and "Pill Reminder" was set in its place.
-- This repository is **public**. The old Android repository is also public.
+- This repository is **public**.
 - D15 is decided (see above).

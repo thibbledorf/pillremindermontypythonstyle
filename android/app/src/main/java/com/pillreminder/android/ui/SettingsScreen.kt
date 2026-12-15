@@ -9,13 +9,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
@@ -23,13 +26,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,26 +48,26 @@ import com.pillreminder.android.speech.Speaker
 import java.util.Locale
 
 @Composable
-fun SettingsScreen(onConfigReplaced: () -> Unit) {
+fun SettingsScreen(vm: SettingsViewModel) {
     val context = LocalContext.current
-    val original = remember { ConfigStore.current(context) }
-
-    val times = remember { mutableStateListOf<String>().apply { addAll(original.parsedTimes.map { it.label }) } }
-    var malady by remember { mutableStateOf(original.malady) }
-    var accent by remember { mutableStateOf(original.voiceAccent) }
-    var gender by remember { mutableStateOf(original.voiceGender) }
-    var voiceName by remember { mutableStateOf(original.voiceName) }
-    var speechRate by remember { mutableStateOf(original.speechRate.toString()) }
-    var minVolume by remember { mutableStateOf(original.minVolume.toString()) }
-    var repeatSeconds by remember { mutableStateOf(original.repeatSeconds.toString()) }
-    var giveUp by remember { mutableStateOf(original.giveUpMinutes.toString()) }
-    var catchUp by remember { mutableStateOf(original.catchUpMinutes.toString()) }
-    var source by remember { mutableStateOf(original.phraseSource.lowercase()) }
-    var aiShare by remember { mutableStateOf(original.aiPhraseShare.toString()) }
-    var ollamaUrl by remember { mutableStateOf(original.ollamaUrl) }
-    var ollamaModel by remember { mutableStateOf(original.ollamaModel) }
-    var apiKeyInput by remember { mutableStateOf("") }
-    var hasKey by remember { mutableStateOf(SecretStore.anthropicKey(context) != null) }
+    // AND-09: the form lives in the ViewModel, so unsaved edits survive a tab switch.
+    val original = vm.original
+    val times = vm.times
+    var malady by vm::malady
+    var accent by vm::accent
+    var gender by vm::gender
+    var voiceName by vm::voiceName
+    var speechRate by vm::speechRate
+    var minVolume by vm::minVolume
+    var repeatSeconds by vm::repeatSeconds
+    var giveUp by vm::giveUp
+    var catchUp by vm::catchUp
+    var source by vm::source
+    var aiShare by vm::aiShare
+    var ollamaUrl by vm::ollamaUrl
+    var ollamaModel by vm::ollamaModel
+    var apiKeyInput by vm::apiKeyInput
+    var hasKey by vm::hasKey
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -74,7 +75,7 @@ fun SettingsScreen(onConfigReplaced: () -> Unit) {
                 ConfigStore.importFrom(context, uri)
                 ReminderEngine.reconcile(context, "config imported")
                 toast(context, "Settings imported")
-                onConfigReplaced()
+                vm.reload()
             } catch (e: Exception) {
                 toast(context, "Import failed: not a valid config.json (${e.message})")
             }
@@ -91,168 +92,181 @@ fun SettingsScreen(onConfigReplaced: () -> Unit) {
         }
     }
 
+    // Every save path (bottom button, AND-09 bar, Save and test voice) runs this.
     fun save() {
-        val errors = ArrayList<String>()
-        fun intField(name: String, text: String, fallback: Int, range: IntRange): Int {
-            val v = text.trim().toIntOrNull()
-            if (v == null || v !in range) {
-                errors.add(name)
-                return fallback
-            }
-            return v
-        }
-        val share = aiShare.trim().toDoubleOrNull()?.takeIf { it in 0.0..1.0 }
-            ?: original.aiPhraseShare.also { errors.add("AI phrase share") }
-        val cfg = ConfigStore.current(context).copy(
-            pillTimes = times.toList().sortedBy { it },
-            malady = malady.trim(),
-            voiceAccent = accent,
-            voiceGender = gender,
-            voiceName = voiceName.trim(),
-            speechRate = intField("Speech rate", speechRate, original.speechRate, 80..400),
-            minVolume = intField("Minimum volume", minVolume, original.minVolume, 0..100),
-            repeatSeconds = intField("Repeat seconds", repeatSeconds, original.repeatSeconds, 15..3600),
-            giveUpMinutes = intField("Give-up minutes", giveUp, original.giveUpMinutes, 1..1440),
-            catchUpMinutes = intField("Catch-up minutes", catchUp, original.catchUpMinutes, 0..1440),
-            phraseSource = source,
-            aiPhraseShare = share,
-            ollamaUrl = ollamaUrl.trim(),
-            ollamaModel = ollamaModel.trim(),
-        )
-        ConfigStore.save(context, cfg)
+        val outcome = vm.form().save(ConfigStore.current(context), original)
+        ConfigStore.save(context, outcome.config)
+        // Invalid number fields go back to the kept value; popup opens if any were invalid.
+        vm.saved(outcome)
+        // reconcile appends the new pill_times to times_log (plan §4.6, AND-18).
         ReminderEngine.reconcile(context, "settings changed")
         PhraseCache.refill(context, 1, "settings changed")
-        toast(context, if (errors.isEmpty()) "Saved" else "Saved; kept previous value for: ${errors.joinToString()}")
+        if (!outcome.showInvalidNumberPopup) toast(context, SettingsForm.SAVED_TOAST)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Section("Pill times") {
-            for ((index, t) in times.withIndex()) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text(t, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { pickTime(context, t) { times[index] = it } }) { Text("Change") }
-                    TextButton(onClick = { times.removeAt(index) }) { Text("Remove") }
+    if (vm.invalidNumberPopup) {
+        AlertDialog(
+            onDismissRequest = { vm.invalidNumberPopup = false },
+            confirmButton = {
+                TextButton(onClick = { vm.invalidNumberPopup = false }) { Text(SettingsForm.INVALID_NUMBER_OK) }
+            },
+            text = { Text(SettingsForm.INVALID_NUMBER_MESSAGE) },
+        )
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        // AND-09: shown only while the form differs from the saved config.
+        if (vm.isDirty) UnsavedChangesBar(onSave = { save() }, onDiscard = { vm.discard() })
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Section("Pill times") {
+                for ((index, t) in times.withIndex()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(t, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { pickTime(context, t) { times[index] = it } }) { Text("Change") }
+                        TextButton(onClick = { times.removeAt(index) }) { Text("Remove") }
+                    }
                 }
+                OutlinedButton(onClick = {
+                    pickTime(context, "12:00") { if (it !in times) times.add(it) }
+                }) { Text("Add time") }
             }
-            OutlinedButton(onClick = {
-                pickTime(context, "12:00") { if (it !in times) times.add(it) }
-            }) { Text("Add time") }
-        }
 
-        Section("Condition") {
-            OutlinedTextField(
-                value = malady,
-                onValueChange = { malady = it },
-                label = { Text("Malady (named in reminders; empty = \"your condition\")") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        Section("Voice") {
-            Text("Accent")
-            RadioGroup(Config.VOICE_ACCENTS, accent) { accent = it }
-            Text("Gender (only if the installed voices say so in their name)")
-            RadioGroup(Config.VOICE_GENDERS, gender) { gender = it }
-            OutlinedTextField(
-                value = voiceName,
-                onValueChange = { voiceName = it },
-                label = { Text("Exact Android voice name (optional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            NumberField("Speech rate (words/min, 175 = normal)", speechRate) { speechRate = it }
-            NumberField("Minimum alarm volume % (0 = leave alone)", minVolume) { minVolume = it }
-            OutlinedButton(onClick = {
-                save()
-                Speaker.speak(context, listOf(Phrases.TEST_VOICE))
-            }) { Text("Save and test voice") }
-        }
-
-        Section("Nagging") {
-            NumberField("Repeat every N seconds (min 15)", repeatSeconds) { repeatSeconds = it }
-            NumberField("Give up after N minutes", giveUp) { giveUp = it }
-            NumberField("Catch up missed doses within N minutes", catchUp) { catchUp = it }
-        }
-
-        Section("Phrase source") {
-            Text("Built-in phrases are always available. Network sources are off unless you choose one.")
-            RadioGroup(Config.PHRASE_SOURCES, source) { source = it }
-            OutlinedTextField(
-                value = aiShare,
-                onValueChange = { aiShare = it },
-                label = { Text("Share of reminders using AI phrases (0.0–1.0)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (source == "claude") {
-                Text(if (hasKey) "Claude API key: stored on this device" else "Claude API key: not set")
+            Section("Condition") {
                 OutlinedTextField(
-                    value = apiKeyInput,
-                    onValueChange = { apiKeyInput = it },
-                    label = { Text("Anthropic API key") },
+                    value = malady,
+                    onValueChange = { malady = it },
+                    label = { Text("Malady (named in reminders; empty = \"your condition\")") },
                     singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    // AND-15: tells the keyboard not to learn or suggest the key.
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Section("Voice") {
+                Text("Accent")
+                RadioGroup(Config.VOICE_ACCENTS, accent) { accent = it }
+                Text("Gender (only if the installed voices say so in their name)")
+                RadioGroup(Config.VOICE_GENDERS, gender) { gender = it }
+                OutlinedTextField(
+                    value = voiceName,
+                    onValueChange = { voiceName = it },
+                    label = { Text("Exact Android voice name (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                NumberField("Speech rate (words/min, 175 = normal)", speechRate) { speechRate = it }
+                NumberField("Minimum alarm volume % (0 = leave alone)", minVolume) { minVolume = it }
+                OutlinedButton(onClick = {
+                    save()
+                    Speaker.speak(context, listOf(Phrases.TEST_VOICE))
+                }) { Text("Save and test voice") }
+            }
+
+            Section("Nagging") {
+                NumberField("Repeat every N seconds (min 15)", repeatSeconds) { repeatSeconds = it }
+                NumberField("Give up after N minutes", giveUp) { giveUp = it }
+                NumberField("Catch up missed doses within N minutes", catchUp) { catchUp = it }
+            }
+
+            Section("Phrase source") {
+                Text("Built-in phrases are always available. Network sources are off unless you choose one.")
+                RadioGroup(Config.PHRASE_SOURCES, source) { source = it }
+                OutlinedTextField(
+                    value = aiShare,
+                    onValueChange = { aiShare = it },
+                    label = { Text("Share of reminders using AI phrases (0.0–1.0)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (source == "claude") {
+                    Text(if (hasKey) "Claude API key: stored on this device" else "Claude API key: not set")
+                    OutlinedTextField(
+                        value = apiKeyInput,
+                        onValueChange = { apiKeyInput = it },
+                        label = { Text("Anthropic API key") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        // AND-15: tells the keyboard not to learn or suggest the key.
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            SecretStore.setAnthropicKey(context, apiKeyInput)
+                            apiKeyInput = ""
+                            hasKey = SecretStore.anthropicKey(context) != null
+                            toast(context, if (hasKey) "Key saved" else "Key cleared")
+                        }) { Text("Save key") }
+                        OutlinedButton(onClick = {
+                            SecretStore.setAnthropicKey(context, null)
+                            hasKey = false
+                            toast(context, "Key cleared")
+                        }) { Text("Clear key") }
+                    }
+                }
+                if (source == "ollama") {
+                    OutlinedTextField(
+                        value = ollamaUrl,
+                        onValueChange = { ollamaUrl = it },
+                        label = { Text("Ollama URL (e.g. http://192.168.1.20:11434)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = ollamaModel,
+                        onValueChange = { ollamaModel = it },
+                        label = { Text("Ollama model") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Text(PhraseCache.statusText(context), style = MaterialTheme.typography.bodySmall)
+            }
+
+            Button(onClick = { save() }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text(SettingsForm.SAVE_LABEL) }
+
+            Section("config.json") {
+                Text(
+                    "Same format as the macOS and Windows apps. Settings this app does not use yet " +
+                        "(location, voice_ack, news_and_weather, api_port, and any unknown keys) are kept as they are.",
+                    style = MaterialTheme.typography.bodySmall,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        SecretStore.setAnthropicKey(context, apiKeyInput)
-                        apiKeyInput = ""
-                        hasKey = SecretStore.anthropicKey(context) != null
-                        toast(context, if (hasKey) "Key saved" else "Key cleared")
-                    }) { Text("Save key") }
                     OutlinedButton(onClick = {
-                        SecretStore.setAnthropicKey(context, null)
-                        hasKey = false
-                        toast(context, "Key cleared")
-                    }) { Text("Clear key") }
+                        importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                    }) { Text("Import…") }
+                    OutlinedButton(onClick = { exportLauncher.launch("config.json") }) { Text("Export…") }
                 }
             }
-            if (source == "ollama") {
-                OutlinedTextField(
-                    value = ollamaUrl,
-                    onValueChange = { ollamaUrl = it },
-                    label = { Text("Ollama URL (e.g. http://192.168.1.20:11434)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = ollamaModel,
-                    onValueChange = { ollamaModel = it },
-                    label = { Text("Ollama model") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Text(PhraseCache.statusText(context), style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(24.dp))
         }
+    }
+}
 
-        Button(onClick = { save() }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Save settings") }
-
-        Section("config.json") {
+/** AND-09 unsaved-changes bar (text approved by Duck 2026-12-15). */
+@Composable
+private fun UnsavedChangesBar(onSave: () -> Unit, onDiscard: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
             Text(
-                "Same format as the macOS and Windows apps. Settings this app does not use yet " +
-                    "(location, voice_ack, news_and_weather, api_port, and any unknown keys) are kept as they are.",
-                style = MaterialTheme.typography.bodySmall,
+                SettingsForm.UNSAVED_MESSAGE,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                }) { Text("Import…") }
-                OutlinedButton(onClick = { exportLauncher.launch("config.json") }) { Text("Export…") }
-            }
+            Button(onClick = onSave, modifier = Modifier.heightIn(min = 48.dp)) { Text(SettingsForm.SAVE_LABEL) }
+            OutlinedButton(onClick = onDiscard, modifier = Modifier.heightIn(min = 48.dp)) { Text(SettingsForm.DISCARD_LABEL) }
         }
-        Spacer(Modifier.height(24.dp))
     }
 }
 

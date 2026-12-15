@@ -6,30 +6,17 @@ and reads a Monty Python-style reminder aloud. It repeats until you press **I to
 give-up limit passes. Kotlin + Jetpack Compose (Material 3), single activity, no Google Play
 services, no analytics.
 
-**Status: first version, not compiled.** The code was written without an Android SDK or Gradle
-on the machine, so nobody has built or run it yet. Expect a few compile fixes on the first build.
-See `PORTING_NOTES.md` for what is implemented, stubbed and unverified.
+**Status:** builds; unit tests (including the shared behaviour vectors) and lint run in CI
+(`.github/workflows/android.yml`). The UI and behaviour spec shared by all four apps is
+`../docs/UI_SPEC.md`. See `PORTING_NOTES.md` for what is implemented, stubbed and unverified.
 
 ## Requirements
 
 - Android 8.0 (API 26) or newer. Targets API 35.
-- To build: Android Studio Ladybug (2024.2) or newer, or JDK 17 + Android SDK 35 + Gradle 8.11.1.
-- Build tool versions are in `gradle/libs.versions.toml`: AGP 8.7.3, Kotlin 2.0.21, Compose BOM 2024.12.01.
-  Android Studio may offer newer versions; accepting them should be safe.
+- To build: Android Studio, or JDK 21 + Android SDK 35. The Gradle wrapper (Gradle 8.13) is included.
+- Build tool versions are in `gradle/libs.versions.toml`: AGP 8.13.2, Kotlin 2.0.21, Compose BOM 2024.12.01.
 
 ## Build and install
-
-### Gradle wrapper (first time only)
-
-The repository does not include `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar` or
-`gradle/wrapper/gradle-wrapper.properties`. Generate them in one of two ways:
-
-- Open the folder in Android Studio. It offers to create the wrapper.
-- Or, if Gradle is installed (`brew install gradle`), run this from the project root:
-
-```
-gradle wrapper --gradle-version 8.11.1
-```
 
 ### Android Studio
 
@@ -60,7 +47,7 @@ The Home screen has a **Permissions** card. Each row that says NEEDED has a **Fi
 | Permission | Why | How it is granted |
 |---|---|---|
 | Notifications (Android 13+) | Reminder and missed-dose notifications | System dialog on first launch; after that, Fix opens app notification settings |
-| Exact alarms (Android 12+) | Reminders on the minute, even in Doze | Fix opens "Alarms & reminders". Android 14+ denies this by default for new installs, so this step is required there |
+| Exact alarms (Android 12+) | Reminders on the minute, even in Doze | Android 13+: granted at install (`USE_EXACT_ALARM`). Android 12: Fix opens "Alarms & reminders" |
 | Battery optimisation off | Stops aggressive OEM task killers from dropping alarms | Fix opens the battery optimisation list. Choose "Not optimised" / "Unrestricted" for Pill Reminder |
 
 Without exact alarms the app falls back to inexact alarms. Android may deliver those many
@@ -92,9 +79,13 @@ minutes late.
   within `catch_up_minutes` (default 180). If several were missed, only the most recent fires;
   the rest are marked superseded. This is the same rule as the macOS app. On the very first run,
   doses that already passed today are not nagged.
-- **Home screen.** Shows today's doses as Taken / Upcoming / Reminding now / Missed, the next
-  dose, and an **I took them** button per dose. You can mark a dose taken early, or correct a
-  missed one after the fact.
+- **Home screen.** Shows the next dose, then **Today** and **Yesterday** cards with each dose's
+  status. Due doses get **I took them**. An upcoming dose gets **I took them** only within
+  `early_ack_window_minutes` (default 120) of its time, with **Undo** until the dose time;
+  further out it shows "from HH:MM". A missed dose from today or yesterday can be marked
+  **I took them anyway** after a confirmation; that correction has no Undo and is stored
+  separately from real acknowledgments. Light and dark mode follow the system setting.
+- **Condition.** The malady is empty by default (spoken as "your condition"); set it in Settings.
 - **Test reminder** runs a full cycle with no dose attached. **Test voice** speaks one line.
 
 ## Settings and `config.json`

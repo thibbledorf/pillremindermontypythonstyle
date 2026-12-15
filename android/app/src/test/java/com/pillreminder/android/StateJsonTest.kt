@@ -170,7 +170,7 @@ class StateJsonTest {
         assertEquals(now - Schedule.RETAIN_DAYS * 86_400_000L, r.state.initializedAt)
         assertEquals(times, r.state.timesLog.single().times)
         // The recovered state makes today's 07:00 a real slot.
-        assertTrue(Schedule.slotExisted("2026-12-15 07:00", r.state, zone))
+        assertTrue(Schedule.slotExisted("2026-12-15 07:00", r.state, zone, now))
     }
 
     @Test
@@ -197,6 +197,29 @@ class StateJsonTest {
         assertEquals(garbage, backup.readText())
         assertEquals("${StateStore.FILE_NAME}.corrupt-$now", StateStore.lastCorruptBackup)
         assertEquals(s, ReminderState.fromJson(File(dir, StateStore.FILE_NAME).readText()).state)
+    }
+
+    @Test
+    fun corruptBackupIsByteExact() {
+        // PR #12 review note: bytes that are not valid UTF-8 must survive the backup.
+        val dir = tmp.newFolder()
+        val bytes = byteArrayOf(0x7B, 0xFF.toByte(), 0xFE.toByte(), 0x00, 0x22, 0xC3.toByte())
+        File(dir, StateStore.FILE_NAME).writeBytes(bytes)
+        StateStore.loadIn(dir, now, zone, times)
+        assertTrue(bytes.contentEquals(File(dir, "${StateStore.FILE_NAME}.corrupt-$now").readBytes()))
+    }
+
+    @Test
+    fun v1MacStateReadsAsTakenLegacy() {
+        // B21 / C17: macOS v1 `handled` maps keys to plain ISO dates.
+        val mac = """{"handled":{"2026-12-14 21:00":"2026-12-15T02:05:00Z"},"initialized":true}"""
+        val r = StateMigration.load(mac, now, zone, times)
+        assertEquals(StateMigration.Action.MIGRATED_V1, r.action)
+        assertTrue(r.state.initialized)
+        val h = r.state.handled.getValue("2026-12-14 21:00")
+        assertEquals(Outcome.TAKEN, h.outcome)
+        assertEquals("legacy", h.source)
+        assertEquals(Instant.parse("2026-12-15T02:05:00Z").toEpochMilli(), h.at)
     }
 
     @Test

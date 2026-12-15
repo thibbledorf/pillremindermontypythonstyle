@@ -14,7 +14,7 @@ The platforms differ, so each concern was ported from the most complete source:
 | Scheduling | iOS `ReminderManager` | Pre-scheduled 14-day rolling window. An app that is not always running needs this. |
 | Cycle semantics (handled slots, catch-up, supersede, first run, give-up, repeat) | macOS `ReminderEngine.swift` | The only implementation with persisted handled state and these rules. |
 | Phrase list, acknowledgments | macOS `Phrases.swift` | Matches the config-driven app. The iOS acknowledgments mention news, which is not ported. |
-| Malady substitution | iOS `Phrases.personalize` | Newer rule: an empty malady becomes "your condition". macOS leaves "Parkinson's" in. |
+| Malady substitution | iOS `Phrases.personalize` | Bundled phrases use the `{condition}` token; the default malady is empty and is spoken as "your condition" (D3). |
 | Phrase generation, prompt, cache | macOS `ClaudeService.swift` (`PhraseGenerator`, `OllamaService`, `ClaudeService`) + `PhraseCache.swift` | Supports `phrase_source`, the avoid-list prompt, Ollama, dedupe, cap and status. iOS is Claude-only, with a simpler prompt. |
 | Speech | iOS `SpeechSynthesizerService` (accent list, hard deadline) + macOS voice keys | |
 
@@ -87,21 +87,17 @@ The platforms differ, so each concern was ported from the most complete source:
   and weather are not ported.
 - **Snooze** is Android-only. It pushes the next nag out 10 minutes, and the give-up clock
   keeps running. The reference has no snooze.
-- **Manual dose correction** is Android-only. The Home screen can mark any of today's doses
-  taken: early, during a cycle, or after a give-up.
+- **Early ack, Undo and corrections** follow `../docs/UI_SPEC.md` (the shared spec for all
+  four apps): early ack only inside `early_ack_window_minutes`, Undo until the dose time, and
+  confirmed corrections of today's or yesterday's missed doses with no Undo.
 
 ## Gaps / stubbed / not verified
 
-**Not compiled. Not run. Not tested on a device.** The machine that wrote this had no Android
-SDK, no Gradle and no Kotlin compiler. The code was written carefully against the documented
-APIs, but expect compile fixes on first build, most likely import or overload issues.
-The unit tests in `app/src/test` were not run either.
+Builds, unit tests and lint run in CI. Device testing of the redesign (P2) is still to do.
 
 Missing from the repo:
-- The Gradle wrapper (`gradlew`, `gradle-wrapper.jar`, `gradle-wrapper.properties`). The tool
-  refused to write the properties file in this session. Generate the wrapper with
-  `gradle wrapper --gradle-version 8.11.1` or by opening the project in Android Studio.
-- No launcher icon. The manifest uses the framework drawable `@android:drawable/ic_lock_idle_alarm`.
+- No launcher icon. The manifest uses the framework drawable `@android:drawable/ic_lock_idle_alarm`
+  (new icons are a separate phase).
 
 Not implemented:
 - **Voice acknowledgement** (`voice_ack`, SpeechRecognizer "yes"). The key is preserved but ignored.

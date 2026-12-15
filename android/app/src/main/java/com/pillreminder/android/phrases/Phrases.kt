@@ -1,8 +1,18 @@
 package com.pillreminder.android.phrases
 
-/** Bundled phrases, ported verbatim from macOS `Phrases.swift`. */
+/**
+ * Bundled phrases, ported from macOS `Phrases.swift`. The condition is the token
+ * [CONDITION_TOKEN], replaced by [personalize] (D3, X-02).
+ */
 object Phrases {
-    const val DEFAULT_MALADY = "Parkinson's"
+    /** Default malady for new installs: empty, set by the user in Settings (D3). */
+    const val DEFAULT_MALADY = ""
+
+    /** Placeholder for the user's condition in bundled phrases. */
+    const val CONDITION_TOKEN = "{condition}"
+
+    /** What an empty malady is spoken as. */
+    const val EMPTY_CONDITION = "your condition"
 
     val reminders: List<String> = listOf(
         "ALERT! ALERT! The Ministry of Silly Walks has officially declared it PILL O'CLOCK! I don't care HOW you walk to them, just GET THERE!",
@@ -15,14 +25,14 @@ object Phrases {
         "What is the airspeed velocity of an unladen swallow? African or European? Doesn't MATTER — take your pills FIRST and we'll sort out the swallows afterward!",
         "Brave Sir Robin ran away... but even Brave Sir Robin took his pills! Allegedly! The minstrel may have glossed over that part. PILL TIME!",
         "I am Arthur, King of the Britons! And I hereby decree by royal proclamation that ALL pills shall be consumed at this very moment! The coconuts can wait!",
-        "RUN AWAY! Run away from Parkinson's symptoms! The only weapon against the terrible beast is... your PILLS! Fetch the pills!",
+        "RUN AWAY! Run away from {condition} symptoms! The only weapon against the terrible beast is... your PILLS! Fetch the pills!",
         "SPAM! Spam spam spam spam! Spam pills spam! Wonderful pills! Except it is not spam — it is VERY IMPORTANT MEDICATION TIME!",
         "Always look on the bright side of life! Which is much easier to do after you have taken your PILLS! So take them! Now! Please!",
         "Tim the Enchanter has foreseen it! The pills must be taken! Ignore his warning and face the consequences of not taking your medication, which I assure you are quite nasty!",
         "Your mother was a hamster and your father smelt of elderberries! But more critically — IT IS PILL TIME! We shall taunt you a second time if you do not comply!",
         "A moose once bit my sister... but that is not the point. The point is IT IS PILL O'CLOCK! The moose agrees! TAKE YOUR MEDICATION!",
         "And now for something completely different... it is time for your PILLS! Which, come to think of it, is not that different from last time. Still! TAKE THEM!",
-        "The Black Knight NEVER surrenders! And neither shall YOU surrender to Parkinson's! Your sword is your medication! WIELD IT! Take! Those! PILLS!",
+        "The Black Knight NEVER surrenders! And neither shall YOU surrender to {condition}! Your sword is your medication! WIELD IT! Take! Those! PILLS!",
         "Bring out your pills! Bring out your pills! We're not dead yet — and with YOUR medication on schedule, we intend to keep it that way! PILLS! FORWARD!",
         "Strange women lying in ponds may not distribute pills, but I AM distributing this reminder! The Lady of the Lake commands you: TAKE THEM!",
         "On second thought, let's NOT forget the pills. 'Tis a silly thing to do! Get them down you, and we shall say no more about the shrubbery incident.",
@@ -59,16 +69,18 @@ object Phrases {
     /** macOS `deliverBriefing` closing line when news_and_weather is off. */
     const val FAREWELL = "We shall bother you again at the next appointed hour. Farewell!"
 
-    const val TEST_VOICE = "I am Arthur, King of the Britons, and this is how I sound."
+    /**
+     * Spoken once after a successful early ack (plan §4.3, approved by Duck 2026-12-15).
+     * No {condition} token and no time. Not spoken on Undo, `already` or `outside_window`.
+     */
+    const val EARLY_ACK = "Early! Splendid! The Knights Who Say Ni shall leave you in peace until the next dose."
+
+    const val TEST_VOICE ="I am Arthur, King of the Britons, and this is how I sound."
 
     /**
-     * Swaps "Parkinson's" for the configured malady. Follows the iOS rule (the newer one):
-     * the default leaves the phrase alone, an empty malady becomes "your condition".
-     * macOS leaves the phrase alone when the malady is empty.
+     * Replaces [CONDITION_TOKEN] with the configured malady; an empty malady becomes
+     * "your condition" (D3). Phrases without the token are returned unchanged.
      */
-    fun personalize(phrase: String, malady: String): String {
-        val m = malady.trim()
-        if (m.equals(DEFAULT_MALADY, ignoreCase = true)) return phrase
-        return phrase.replace(DEFAULT_MALADY, m.ifEmpty { "your condition" })
-    }
+    fun personalize(phrase: String, malady: String): String =
+        phrase.replace(CONDITION_TOKEN, malady.trim().ifEmpty { EMPTY_CONDITION })
 }

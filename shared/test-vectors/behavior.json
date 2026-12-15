@@ -1,0 +1,544 @@
+{
+  "version": 1,
+  "spec": "docs/UI_SPEC.md; plan sections 4 and 7.2",
+  "conventions": {
+    "times": "A time without an offset (2026-12-15T07:30 or 2026-12-15T07:30:15) is local wall time in the zone current at that step. A time ending in Z is an absolute instant.",
+    "keys": "Slot keys are yyyy-MM-dd HH:mm, local wall time (plan 4.1).",
+    "given": "Fields in 'given' override 'defaults'. If initialized is true and times_log is not given, times_log is one entry from initialized_at with pill_times. If initialized is false, there is no initialized_at and no times_log.",
+    "steps": "Each step may set 'at' (the clock for that step and later ones). Actions: tick, ack, early_ack, undo, snooze, correct, correctable, render, prune, set_zone, set_config, load, reload, v1_decode, resolve, refresh_delay.",
+    "statuses": "taken, missed, superseded, before_install, reminding_now, due, upcoming, lapsed.",
+    "effects": "attempt:<key>, give_up:<key>, rearm_nag, end_cycle, cancel_missed:<key>. A manual cycle uses the key 'manual'. 'effects' is the exact list; 'no_attempt' means no attempt effect.",
+    "expect_handled": "A partial match per key; null means the key must be absent. original_at null means the field is null.",
+    "deviations": "catch_up_minutes is 180 in every vector (no overrides). B12, B13 and B15 were rewritten for catch-up 180 per Duck 2026-12-15: each overrides pill_times so its original intent (supersede then fire; yesterday's dose fires after midnight; two passed slots preinstall on first run) holds inside 180 min. See the note on each vector."
+  },
+  "defaults": {
+    "zone": "America/New_York",
+    "pill_times": ["07:00", "13:00", "17:00", "21:00"],
+    "catch_up_minutes": 180,
+    "give_up_minutes": 90,
+    "repeat_seconds": 60,
+    "early_ack_window_minutes": 120,
+    "initialized": true,
+    "initialized_at": "2026-12-01T00:00"
+  },
+  "vectors": [
+    {
+      "id": "B01", "title": "Early ack inside the window",
+      "given": { "now": "2026-12-15T12:00" },
+      "steps": [
+        { "action": "early_ack", "expect": {
+          "result": "acked", "target": "2026-12-15 13:00", "minutes_until": 60,
+          "early_acked": { "2026-12-15 13:00": true },
+          "handled": { "2026-12-15 13:00": { "outcome": "taken", "source": "early", "at": "2026-12-15T12:00" } } } }
+      ]
+    },
+    {
+      "id": "B02", "title": "Early ack outside the window",
+      "given": { "now": "2026-12-15T08:00", "handled": { "2026-12-15 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-15T07:02" } } },
+      "steps": [
+        { "action": "early_ack", "expect": {
+          "result": "outside_window", "target": "2026-12-15 13:00", "minutes_until": 300, "window_minutes": 120,
+          "opens_at": "2026-12-15T11:00", "state_unchanged": true } }
+      ]
+    },
+    {
+      "id": "B03", "title": "Early ack is idempotent and never rolls on",
+      "given": {
+        "now": "2026-12-15T12:30",
+        "handled": { "2026-12-15 13:00": { "outcome": "taken", "source": "early", "at": "2026-12-15T12:00" } },
+        "early_acked": { "2026-12-15 13:00": "2026-12-15T12:00" }
+      },
+      "steps": [
+        { "action": "early_ack", "expect": {
+          "result": "already", "target": "2026-12-15 13:00", "state_unchanged": true,
+          "handled": { "2026-12-15 17:00": null }, "early_acked": { "2026-12-15 17:00": false } } }
+      ]
+    },
+    {
+      "id": "B04", "title": "Early ack target can be tomorrow",
+      "given": { "now": "2026-12-15T21:30", "pill_times": ["00:30"] },
+      "steps": [
+        { "action": "early_ack", "expect": { "result": "outside_window", "target": "2026-12-16 00:30", "minutes_until": 180 } }
+      ]
+    },
+    {
+      "id": "B05", "title": "Window 0 is off; 5000 is treated as 720",
+      "given": { "now": "2026-12-15T07:00", "pill_times": ["19:00"] },
+      "steps": [
+        { "action": "set_config", "config": { "early_ack_window_minutes": 0 } },
+        { "action": "early_ack", "expect": { "result": "disabled", "state_unchanged": true } },
+        { "action": "set_config", "config": { "early_ack_window_minutes": 5000 } },
+        { "action": "early_ack", "at": "2026-12-15T06:59", "expect": { "result": "outside_window", "minutes_until": 721, "window_minutes": 720 } },
+        { "action": "early_ack", "at": "2026-12-15T07:00", "expect": { "result": "acked", "target": "2026-12-15 19:00", "minutes_until": 720 } }
+      ]
+    },
+    {
+      "id": "B06", "title": "Window edge: 10:59 is outside, 11:00 is eligible",
+      "given": { "now": "2026-12-15T10:59", "handled": { "2026-12-15 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-15T07:01" } } },
+      "steps": [
+        { "action": "early_ack", "expect": { "result": "outside_window", "minutes_until": 121 } },
+        { "action": "early_ack", "at": "2026-12-15T11:00", "expect": { "result": "acked", "target": "2026-12-15 13:00", "minutes_until": 120 } }
+      ]
+    },
+    {
+      "id": "B07", "title": "Undo before the dose time re-arms it",
+      "given": {
+        "now": "2026-12-15T12:40",
+        "handled": { "2026-12-15 13:00": { "outcome": "taken", "source": "early", "at": "2026-12-15T12:00" } },
+        "early_acked": { "2026-12-15 13:00": "2026-12-15T12:00" }
+      },
+      "steps": [
+        { "action": "undo", "expect": {
+          "result": "undone", "target": "2026-12-15 13:00",
+          "handled": { "2026-12-15 13:00": null }, "early_acked": { "2026-12-15 13:00": false },
+          "armed_first": "2026-12-15 13:00" } }
+      ]
+    },
+    {
+      "id": "B08", "title": "Undo after the dose time is refused",
+      "given": {
+        "now": "2026-12-15T13:05",
+        "handled": { "2026-12-15 13:00": { "outcome": "taken", "source": "early", "at": "2026-12-15T12:00" } },
+        "early_acked": { "2026-12-15 13:00": "2026-12-15T12:00" }
+      },
+      "steps": [
+        { "action": "undo", "expect": { "result": "nothing_to_undo", "state_unchanged": true } }
+      ]
+    },
+    {
+      "id": "B09", "title": "An early-acked slot does not fire",
+      "given": {
+        "now": "2026-12-15T13:00:00",
+        "handled": {
+          "2026-12-15 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-15T07:01" },
+          "2026-12-15 13:00": { "outcome": "taken", "source": "early", "at": "2026-12-15T12:00" }
+        },
+        "early_acked": { "2026-12-15 13:00": "2026-12-15T12:00" }
+      },
+      "steps": [
+        { "action": "tick", "expect": { "active": null, "no_attempt": true, "armed_first": "2026-12-15 17:00" } }
+      ]
+    },
+    {
+      "id": "B10", "title": "Early ack while a cycle is active is a normal ack",
+      "given": {
+        "now": "2026-12-15T13:20",
+        "handled": { "2026-12-15 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-15T07:01" } },
+        "active": { "key": "2026-12-15 13:00", "since": "2026-12-15T13:00", "attempt": 2, "next_nag": "2026-12-15T13:21" }
+      },
+      "steps": [
+        { "action": "early_ack", "expect": {
+          "result": "acknowledged", "active": null,
+          "handled": { "2026-12-15 13:00": { "outcome": "taken", "source": "app", "at": "2026-12-15T13:20" } },
+          "early_acked": { "2026-12-15 13:00": false },
+          "effects": ["end_cycle", "cancel_missed:2026-12-15 13:00"] } }
+      ]
+    },
+    {
+      "id": "B11", "title": "No ack: 07:00 gives up after 90 min, later doses unaffected",
+      "given": { "now": "2026-12-15T07:00" },
+      "steps": [
+        { "action": "tick", "expect": { "active": { "key": "2026-12-15 07:00", "attempt": 1 }, "effects": ["attempt:2026-12-15 07:00"] } },
+        { "action": "tick", "at": "2026-12-15T08:31", "expect": {
+          "active": null, "effects": ["give_up:2026-12-15 07:00"],
+          "handled": { "2026-12-15 07:00": { "outcome": "missed" }, "2026-12-15 13:00": null },
+          "armed_first": "2026-12-15 13:00" } }
+      ]
+    },
+    {
+      "id": "B12", "title": "Wake at 22:00 after sleeping from 12:00: earlier slots superseded, 21:00 fires",
+      "note": "Rewritten for catch-up 180 (Duck, 2026-12-15). The default times are 4 h or more apart, so two due slots can never both sit inside 180 min; pill_times is overridden so 19:30 (150 min) and 20:30 (90 min) are inside catch-up with 21:00.",
+      "given": {
+        "now": "2026-12-15T22:00", "pill_times": ["07:00", "19:30", "20:30", "21:00"],
+        "handled": { "2026-12-15 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-15T07:01" } }
+      },
+      "steps": [
+        { "action": "tick", "expect": {
+          "handled": { "2026-12-15 19:30": { "outcome": "superseded" }, "2026-12-15 20:30": { "outcome": "superseded" } },
+          "active": { "key": "2026-12-15 21:00", "attempt": 1 }, "effects": ["attempt:2026-12-15 21:00"] } }
+      ]
+    },
+    {
+      "id": "B13", "title": "Wake at 01:00 after 20:00: yesterday's 22:30 fires",
+      "note": "Rewritten for catch-up 180 (Duck, 2026-12-15). 21:00 + 180 min is exactly midnight, so a 21:00 dose cannot fire after midnight; the last time is moved to 22:30 (150 min old at 01:00) to keep the cross-midnight case.",
+      "given": {
+        "now": "2026-12-15T01:00", "pill_times": ["07:00", "13:00", "17:00", "22:30"],
+        "handled": {
+          "2026-12-14 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-14T07:01" },
+          "2026-12-14 13:00": { "outcome": "taken", "source": "app", "at": "2026-12-14T13:01" },
+          "2026-12-14 17:00": { "outcome": "taken", "source": "app", "at": "2026-12-14T17:01" }
+        }
+      },
+      "steps": [
+        { "action": "tick", "expect": { "active": { "key": "2026-12-14 22:30", "attempt": 1 }, "effects": ["attempt:2026-12-14 22:30"] } }
+      ]
+    },
+    {
+      "id": "B14", "title": "Wake at 00:30 two days later: nothing fires, rows Lapsed",
+      "given": {
+        "now": "2026-12-16T00:30",
+        "handled": {
+          "2026-12-14 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-14T07:01" },
+          "2026-12-14 13:00": { "outcome": "taken", "source": "app", "at": "2026-12-14T13:01" },
+          "2026-12-14 17:00": { "outcome": "taken", "source": "app", "at": "2026-12-14T17:01" }
+        }
+      },
+      "steps": [
+        { "action": "tick", "expect": { "active": null, "no_attempt": true } },
+        { "action": "render", "expect": {
+          "yesterday_date": "2026-12-15",
+          "yesterday": [
+            { "label": "07:00", "status": "lapsed", "correctable": true },
+            { "label": "13:00", "status": "lapsed", "correctable": true },
+            { "label": "17:00", "status": "lapsed", "correctable": true },
+            { "label": "21:00", "status": "lapsed", "correctable": true }
+          ] } }
+      ]
+    },
+    {
+      "id": "B15", "title": "First run at 14:00 marks passed slots before install",
+      "note": "Rewritten for catch-up 180 (Duck, 2026-12-15). First run marks the due slots inside catch-up preinstall (plan 1.5 steps 3-4). 07:00 and 13:00 are 6 h apart, so both can never be inside 180 min; the first time is moved to 11:30 (150 min old at 14:00) so two passed slots are both preinstall.",
+      "given": { "now": "2026-12-15T14:00", "initialized": false, "pill_times": ["11:30", "13:00", "17:00", "21:00"] },
+      "steps": [
+        { "action": "tick", "expect": {
+          "initialized": true, "active": null, "no_attempt": true,
+          "handled": { "2026-12-15 11:30": { "outcome": "preinstall" }, "2026-12-15 13:00": { "outcome": "preinstall" }, "2026-12-15 17:00": null } } },
+        { "action": "render", "expect": { "today": [
+          { "label": "11:30", "status": "before_install" },
+          { "label": "13:00", "status": "before_install" },
+          { "label": "17:00", "status": "upcoming" },
+          { "label": "21:00", "status": "upcoming" }
+        ] } }
+      ]
+    },
+    {
+      "id": "B16", "title": "Missed row: correction, missed alert cleared, no Undo",
+      "given": {
+        "now": "2026-12-15T14:00",
+        "handled": { "2026-12-15 13:00": { "outcome": "missed", "at": "2026-12-15T14:00" } }
+      },
+      "steps": [
+        { "action": "correct", "key": "2026-12-15 13:00", "expect": {
+          "result": "corrected",
+          "handled": { "2026-12-15 13:00": { "outcome": "taken", "source": "correction", "corrected_from": "missed", "original_at": "2026-12-15T14:00" } },
+          "effects": ["cancel_missed:2026-12-15 13:00"] } },
+        { "action": "undo", "key": "2026-12-15 13:00", "expect": { "result": "nothing_to_undo" } }
+      ]
+    },
+    {
+      "id": "B17", "title": "Snooze moves the next nag only; give-up keeps its time",
+      "given": {
+        "now": "2026-12-15T13:05",
+        "active": { "key": "2026-12-15 13:00", "since": "2026-12-15T13:00", "attempt": 3, "next_nag": "2026-12-15T13:06" }
+      },
+      "steps": [
+        { "action": "snooze", "expect": { "active": { "key": "2026-12-15 13:00", "next_nag": "2026-12-15T13:15" }, "give_up_at": "2026-12-15T14:30" } },
+        { "action": "tick", "at": "2026-12-15T14:31", "expect": { "active": null, "handled": { "2026-12-15 13:00": { "outcome": "missed" } } } }
+      ]
+    },
+    {
+      "id": "B18", "title": "Corrupt state.json: backup, initialized, no preinstall marks",
+      "given": { "now": "2026-12-15T07:30" },
+      "steps": [
+        { "action": "load", "file": "{\"handled\": {\"2026-12-1", "expect": { "backup_exists": "state.json.corrupt-", "initialized": true } },
+        { "action": "tick", "expect": { "active": { "key": "2026-12-15 07:00", "attempt": 1 }, "handled": { "2026-12-15 07:00": null } } }
+      ]
+    },
+    {
+      "id": "B19", "title": "Spring-forward gap: 02:30 resolves to 03:30 EDT",
+      "given": { "now": "2026-03-08T04:30", "pill_times": ["02:30"], "initialized_at": "2026-03-01T00:00" },
+      "steps": [
+        { "action": "resolve", "key": "2026-03-08 02:30", "expect": { "instant": "2026-03-08T07:30:00Z", "lateness_minutes": 60 } }
+      ]
+    },
+    {
+      "id": "B20", "title": "Fall-back repeated hour: 01:30 fires once",
+      "given": { "now": "2026-11-01T05:30:00Z", "pill_times": ["01:30"], "initialized_at": "2026-10-01T00:00" },
+      "steps": [
+        { "action": "tick", "expect": { "active": { "key": "2026-11-01 01:30", "attempt": 1 } } },
+        { "action": "ack", "at": "2026-11-01T05:35:00Z", "expect": { "result": "acknowledged", "handled": { "2026-11-01 01:30": { "outcome": "taken" } } } },
+        { "action": "tick", "at": "2026-11-01T06:30:00Z", "expect": { "active": null, "no_attempt": true } }
+      ]
+    },
+    {
+      "id": "B21", "title": "v1 Android and v1 macOS files migrate without losing records",
+      "given": { "now": "2026-12-15T07:30" },
+      "steps": [
+        { "action": "load", "file": "{\"handled\":{\"2026-12-14 21:00\":{\"at\":1797305400000,\"outcome\":\"missed\"}},\"initialized\":true}",
+          "expect": { "initialized": true, "backup_exists": "state.v1.json", "handled": { "2026-12-14 21:00": { "outcome": "missed", "source": "unknown" } } } },
+        { "action": "load", "file": "{\"handled\":{\"2026-12-14 21:00\":\"2026-12-15T02:05:00Z\"},\"initialized\":true}",
+          "expect": { "initialized": true, "handled": { "2026-12-14 21:00": { "outcome": "taken", "source": "legacy" } } } }
+      ]
+    },
+    {
+      "id": "B22", "title": "Adding 08:00 at 09:00 counts from the save instant",
+      "given": { "now": "2026-12-15T09:00", "handled": { "2026-12-15 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-15T07:01" } } },
+      "steps": [
+        { "action": "set_config", "config": { "pill_times": ["07:00", "08:00", "13:00", "17:00", "21:00"] } },
+        { "action": "tick", "expect": { "active": null, "no_attempt": true, "handled": { "2026-12-15 08:00": null }, "armed_first": "2026-12-15 13:00" } },
+        { "action": "render", "expect": { "today_labels": ["07:00", "13:00", "17:00", "21:00"] } },
+        { "action": "render", "at": "2026-12-16T09:00", "expect": { "yesterday_labels": ["07:00", "13:00", "17:00", "21:00"], "today_labels": ["07:00", "08:00", "13:00", "17:00", "21:00"] } }
+      ]
+    },
+
+    {
+      "id": "C01", "title": "Correct yesterday's missed 21:00",
+      "given": { "now": "2026-12-15T07:30", "handled": { "2026-12-14 21:00": { "outcome": "missed", "at": "2026-12-14T22:30" } } },
+      "steps": [
+        { "action": "correct", "key": "2026-12-14 21:00", "expect": {
+          "result": "corrected",
+          "handled": { "2026-12-14 21:00": { "outcome": "taken", "source": "correction", "corrected_from": "missed", "original_at": "2026-12-14T22:30", "at": "2026-12-15T07:30" } },
+          "effects": ["cancel_missed:2026-12-14 21:00"] } }
+      ]
+    },
+    {
+      "id": "C02", "title": "Correct a superseded dose",
+      "given": { "now": "2026-12-15T07:30", "handled": { "2026-12-14 17:00": { "outcome": "superseded", "at": "2026-12-14T21:00" } } },
+      "steps": [
+        { "action": "correct", "key": "2026-12-14 17:00", "expect": { "result": "corrected", "handled": { "2026-12-14 17:00": { "corrected_from": "superseded", "original_at": "2026-12-14T21:00" } } } }
+      ]
+    },
+    {
+      "id": "C03", "title": "Correct a lapsed dose (no entry, outside catch-up)",
+      "given": { "now": "2026-12-15T07:30" },
+      "steps": [
+        { "action": "correct", "key": "2026-12-14 13:00", "expect": { "result": "corrected", "handled": { "2026-12-14 13:00": { "outcome": "taken", "source": "correction", "corrected_from": "lapsed", "original_at": null } } } }
+      ]
+    },
+    {
+      "id": "C04", "title": "Already taken: no write",
+      "given": { "now": "2026-12-15T07:30", "handled": { "2026-12-14 21:00": { "outcome": "taken", "source": "notification", "at": "2026-12-14T21:04" } } },
+      "steps": [
+        { "action": "correct", "key": "2026-12-14 21:00", "expect": { "result": "already", "state_unchanged": true, "effects": [] } }
+      ]
+    },
+    {
+      "id": "C05", "title": "Two days ago is out of range even though retained",
+      "given": { "now": "2026-12-15T07:30", "handled": { "2026-12-13 21:00": { "outcome": "missed", "at": "2026-12-13T22:30" } } },
+      "steps": [
+        { "action": "correct", "key": "2026-12-13 21:00", "expect": { "result": "out_of_range", "state_unchanged": true } }
+      ]
+    },
+    {
+      "id": "C06", "title": "A time that was never in times_log",
+      "given": { "now": "2026-12-15T07:30" },
+      "steps": [
+        { "action": "correct", "key": "2026-12-14 15:00", "expect": { "result": "no_such_slot", "state_unchanged": true } }
+      ]
+    },
+    {
+      "id": "C07", "title": "Tick prunes dates before the horizon",
+      "given": {
+        "now": "2026-12-15T07:30",
+        "handled": {
+          "2026-12-11 21:00": { "outcome": "missed", "at": "2026-12-11T22:30" },
+          "2026-12-15 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-15T07:01" }
+        }
+      },
+      "steps": [
+        { "action": "tick", "expect": { "handled": { "2026-12-11 21:00": null } } },
+        { "action": "correct", "key": "2026-12-11 21:00", "expect": { "result": "out_of_range" } }
+      ]
+    },
+    {
+      "id": "C08", "title": "Before-install rows are hidden in Yesterday and not correctable",
+      "given": { "now": "2026-12-15T07:30", "handled": { "2026-12-14 07:00": { "outcome": "preinstall", "at": "2026-12-14T08:00" } } },
+      "steps": [
+        { "action": "render", "expect": { "yesterday_labels": ["13:00", "17:00", "21:00"] } },
+        { "action": "correct", "key": "2026-12-14 07:00", "expect": { "result": "not_correctable" } }
+      ]
+    },
+    {
+      "id": "C09", "title": "Fall-back repeated hour: one row, one correction",
+      "given": {
+        "now": "2026-11-02T08:00", "pill_times": ["01:30"], "initialized_at": "2026-10-01T00:00",
+        "handled": { "2026-11-01 01:30": { "outcome": "missed", "at": "2026-11-01T07:00:00Z" } }
+      },
+      "steps": [
+        { "action": "render", "expect": { "yesterday": [{ "label": "01:30", "status": "missed", "correctable": true }] } },
+        { "action": "correct", "key": "2026-11-01 01:30", "expect": { "result": "corrected" } },
+        { "action": "correct", "key": "2026-11-01 01:30", "expect": { "result": "already", "state_unchanged": true } }
+      ]
+    },
+    {
+      "id": "C10", "title": "Spring-forward gap: the slot exists; an unknown time does not",
+      "given": { "now": "2026-03-09T07:00", "pill_times": ["02:30"], "initialized_at": "2026-03-01T00:00" },
+      "steps": [
+        { "action": "render", "expect": { "yesterday": [{ "label": "02:30", "status": "lapsed", "correctable": true }] } },
+        { "action": "correct", "key": "2026-03-08 02:30", "expect": { "result": "corrected", "handled": { "2026-03-08 02:30": { "corrected_from": "lapsed" } } } },
+        { "action": "correct", "key": "2026-03-08 02:15", "expect": { "result": "no_such_slot" } }
+      ]
+    },
+    {
+      "id": "C11", "title": "Missed in New York, corrected the next morning in Los Angeles",
+      "given": { "now": "2026-12-15T07:30", "handled": { "2026-12-14 21:00": { "outcome": "missed", "at": "2026-12-14T22:30" } } },
+      "steps": [
+        { "action": "set_zone", "zone": "America/Los_Angeles" },
+        { "action": "render", "at": "2026-12-15T07:30", "expect": { "yesterday_date": "2026-12-14", "yesterday_includes": [{ "label": "21:00", "status": "missed", "correctable": true }] } },
+        { "action": "correct", "key": "2026-12-14 21:00", "expect": { "result": "corrected" } }
+      ]
+    },
+    {
+      "id": "C12", "title": "Zone becomes Tokyo: same row in Yesterday, nothing fires twice",
+      "given": { "now": "2026-12-14T21:30", "handled": { "2026-12-14 21:00": { "outcome": "missed", "at": "2026-12-14T21:25" } } },
+      "steps": [
+        { "action": "set_zone", "zone": "Asia/Tokyo" },
+        { "action": "render", "at": "2026-12-15T11:30", "expect": { "yesterday_date": "2026-12-14", "yesterday_includes": [{ "label": "21:00", "status": "missed" }] } },
+        { "action": "tick", "expect": { "active": null, "no_attempt": true, "handled": { "2026-12-14 21:00": { "outcome": "missed" } } } }
+      ]
+    },
+    {
+      "id": "C13", "title": "Midnight rollover with the app open",
+      "given": { "now": "2026-12-14T23:59:59", "handled": { "2026-12-14 21:00": { "outcome": "missed", "at": "2026-12-14T22:30" } } },
+      "steps": [
+        { "action": "render", "expect": { "today_date": "2026-12-14", "today_includes": [{ "label": "21:00", "status": "missed" }] } },
+        { "action": "refresh_delay", "expect": { "delay_ms": 2000 } },
+        { "action": "render", "at": "2026-12-15T00:00:01", "expect": {
+          "today_date": "2026-12-15", "today_labels": ["07:00", "13:00", "17:00", "21:00"],
+          "yesterday_date": "2026-12-14", "yesterday_includes": [{ "label": "21:00", "status": "missed", "correctable": true }] } }
+      ]
+    },
+    {
+      "id": "C14", "title": "Dialog confirmed after the day left the lookback",
+      "given": { "now": "2026-12-15T23:59:50", "handled": { "2026-12-14 21:00": { "outcome": "missed", "at": "2026-12-14T22:30" } } },
+      "steps": [
+        { "action": "correctable", "key": "2026-12-14 21:00", "expect": { "result": "true" } },
+        { "action": "correct", "key": "2026-12-14 21:00", "at": "2026-12-16T00:00:05", "expect": {
+          "result": "out_of_range", "state_unchanged": true, "message": "That day can no longer be corrected" } }
+      ]
+    },
+    {
+      "id": "C15", "title": "A correction survives reload and reconcile",
+      "given": {
+        "now": "2026-12-15T07:30",
+        "handled": {
+          "2026-12-14 21:00": { "outcome": "missed", "at": "2026-12-14T22:30" },
+          "2026-12-15 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-15T07:02" }
+        }
+      },
+      "steps": [
+        { "action": "correct", "key": "2026-12-14 21:00", "expect": { "result": "corrected" } },
+        { "action": "reload", "at": "2026-12-15T07:31" },
+        { "action": "tick", "expect": { "handled": { "2026-12-14 21:00": { "outcome": "taken", "source": "correction", "corrected_from": "missed", "at": "2026-12-15T07:30" } } } },
+        { "action": "render", "expect": { "yesterday_includes": [{ "label": "21:00", "status": "taken", "text": "Taken (corrected 07:30)", "correctable": false }] } }
+      ]
+    },
+    {
+      "id": "C16", "title": "v1 Android state migrates, then the miss is corrected",
+      "given": { "now": "2026-12-15T07:30" },
+      "steps": [
+        { "action": "load", "file": "{\"handled\":{\"2026-12-14 21:00\":{\"at\":1797305400000,\"outcome\":\"missed\"}},\"initialized\":true}",
+          "expect": { "backup_exists": "state.v1.json", "initialized": true } },
+        { "action": "correct", "key": "2026-12-14 21:00", "expect": { "result": "corrected", "handled": { "2026-12-14 21:00": { "corrected_from": "missed" } } } }
+      ]
+    },
+    {
+      "id": "C17", "title": "v1 macOS state reads as taken / legacy",
+      "given": { "now": "2026-12-15T07:30" },
+      "steps": [
+        { "action": "load", "file": "{\"handled\":{\"2026-12-14 21:00\":\"2026-12-15T02:05:00Z\"},\"initialized\":true}",
+          "expect": { "handled": { "2026-12-14 21:00": { "outcome": "taken", "source": "legacy" } } } },
+        { "action": "correct", "key": "2026-12-14 21:00", "expect": { "result": "already" } }
+      ]
+    },
+    {
+      "id": "C18", "title": "A v2 correction read by the v1 Android decoder is taken",
+      "given": {
+        "now": "2026-12-15T07:30",
+        "handled": { "2026-12-14 21:00": { "outcome": "taken", "source": "correction", "corrected_from": "missed", "original_at": "2026-12-14T22:30", "at": "2026-12-15T07:30" } }
+      },
+      "steps": [
+        { "action": "v1_decode", "expect": { "outcome_v1": { "2026-12-14 21:00": "taken" } } }
+      ]
+    },
+    {
+      "id": "C19", "title": "Prune by slot date",
+      "given": {
+        "now": "2026-12-15T07:30",
+        "handled": {
+          "2026-12-10 21:00": { "outcome": "taken", "source": "app", "at": "2026-12-10T21:01" },
+          "2026-12-11 21:00": { "outcome": "taken", "source": "app", "at": "2026-12-11T21:01" },
+          "2026-12-12 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-12T07:01" },
+          "2026-12-13 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-13T07:01" },
+          "2026-12-14 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-14T07:01" },
+          "2026-12-15 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-15T07:01" },
+          "2026-12-16 07:00": { "outcome": "taken", "source": "early", "at": "2026-12-15T07:01" },
+          "not a key": { "outcome": "taken", "source": "app", "at": "2026-12-15T07:01" }
+        },
+        "active": { "key": "2026-12-10 21:00", "since": "2026-12-10T21:00", "attempt": 1, "next_nag": "2026-12-10T21:01" }
+      },
+      "steps": [
+        { "action": "prune", "expect": { "handled": {
+          "2026-12-10 21:00": { "outcome": "taken" },
+          "2026-12-11 21:00": null,
+          "2026-12-12 07:00": { "outcome": "taken" },
+          "2026-12-13 07:00": { "outcome": "taken" },
+          "2026-12-14 07:00": { "outcome": "taken" },
+          "2026-12-15 07:00": { "outcome": "taken" },
+          "2026-12-16 07:00": { "outcome": "taken" },
+          "not a key": null } } }
+      ]
+    },
+    {
+      "id": "C20", "title": "A correction leaves the cycle, early acks and alarms alone",
+      "given": {
+        "now": "2026-12-15T07:20",
+        "handled": {
+          "2026-12-14 21:00": { "outcome": "missed", "at": "2026-12-14T22:30" },
+          "2026-12-15 13:00": { "outcome": "taken", "source": "early", "at": "2026-12-15T07:10" }
+        },
+        "early_acked": { "2026-12-15 13:00": "2026-12-15T07:10" },
+        "active": { "key": "2026-12-15 07:00", "since": "2026-12-15T07:00", "attempt": 3, "next_nag": "2026-12-15T07:21" }
+      },
+      "steps": [
+        { "action": "correct", "key": "2026-12-14 21:00", "expect": {
+          "result": "corrected", "active_unchanged": true, "early_acked_unchanged": true, "armed_unchanged": true,
+          "no_attempt": true, "effects": ["cancel_missed:2026-12-14 21:00"] } }
+      ]
+    },
+    {
+      "id": "C21", "title": "The active key is not correctable",
+      "given": {
+        "now": "2026-12-15T07:20",
+        "active": { "key": "2026-12-15 07:00", "since": "2026-12-15T07:00", "attempt": 3, "next_nag": "2026-12-15T07:21" }
+      },
+      "steps": [
+        { "action": "correct", "key": "2026-12-15 07:00", "expect": { "result": "not_correctable", "state_unchanged": true } }
+      ]
+    },
+    {
+      "id": "C22", "title": "No Undo after a correction",
+      "given": { "now": "2026-12-15T07:30", "handled": { "2026-12-14 21:00": { "outcome": "missed", "at": "2026-12-14T22:30" } } },
+      "steps": [
+        { "action": "correct", "key": "2026-12-14 21:00", "expect": { "result": "corrected" } },
+        { "action": "undo", "expect": { "result": "nothing_to_undo", "state_unchanged": true } }
+      ]
+    },
+    {
+      "id": "C23", "title": "times_log change: removed 21:00 still correctable, added 10:00 never existed yesterday",
+      "given": {
+        "now": "2026-12-15T07:30",
+        "pill_times": ["07:00", "10:00", "13:00", "17:00"],
+        "times_log": [
+          { "from": "2026-12-01T00:00", "times": ["07:00", "13:00", "17:00", "21:00"] },
+          { "from": "2026-12-15T06:00", "times": ["07:00", "10:00", "13:00", "17:00"] }
+        ],
+        "handled": { "2026-12-14 21:00": { "outcome": "missed", "at": "2026-12-14T22:30" } }
+      },
+      "steps": [
+        { "action": "render", "expect": { "yesterday_labels": ["07:00", "13:00", "17:00", "21:00"] } },
+        { "action": "correct", "key": "2026-12-14 21:00", "expect": { "result": "corrected" } },
+        { "action": "correct", "key": "2026-12-14 10:00", "expect": { "result": "no_such_slot" } }
+      ]
+    },
+    {
+      "id": "C24", "title": "Installed yesterday at 15:00: earlier slots never existed",
+      "given": { "now": "2026-12-15T07:30", "initialized_at": "2026-12-14T15:00" },
+      "steps": [
+        { "action": "render", "expect": { "yesterday_labels": ["17:00", "21:00"] } },
+        { "action": "correct", "key": "2026-12-14 07:00", "expect": { "result": "no_such_slot" } },
+        { "action": "correct", "key": "2026-12-14 13:00", "expect": { "result": "no_such_slot" } }
+      ]
+    }
+  ]
+}

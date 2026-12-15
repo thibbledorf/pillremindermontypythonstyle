@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import java.io.File
+import java.io.FileNotFoundException
 
 /** `config.json` in the app's private files dir. Mirrors `Config.current()` / `save()` on macOS. */
 object ConfigStore {
@@ -12,40 +13,65 @@ object ConfigStore {
 
     private val lock = Any()
     private var cached: Config? = null
+    private var cachedPath: String? = null
     private var cachedMtime: Long = -1
+
+    /**
+     * Name of the backup made the last time config.json could not be parsed (AND-06), or
+     * null. The file itself is left in place so the user can still fix or export it.
+     */
+    @Volatile var lastCorruptBackup: String? = null
+        private set
 
     fun file(context: Context): File = File(context.filesDir, FILE_NAME)
 
-    fun current(context: Context): Config = synchronized(lock) {
-        val f = file(context)
-        if (!f.exists()) {
+    fun current(context: Context): Config = currentIn(context.filesDir)
+
+    fun save(context: Context, config: Config) = saveIn(context.filesDir, config)
+
+    /** [current] on an explicit directory, so unit tests can use a temp dir. */
+    internal fun currentIn(dir: File, nowMs: Long = System.currentTimeMillis()): Config = synchronized(lock) {
+        val f = File(dir, FILE_NAME)
+        val text = AtomicFile.read(f)
+        if (text == null) {
             // First run: write defaults so there is a file to export and edit.
             val d = Config.androidFirstRun()
             AtomicFile.write(f, d.toJson())
-            cached = d
-            cachedMtime = f.lastModified()
+            remember(f, d)
             return d
         }
         val mtime = f.lastModified()
         val c = cached
-        if (c != null && mtime == cachedMtime) return c
+        if (c != null && cachedPath == f.path && mtime == cachedMtime) return c
         val loaded = try {
-            Config.fromJson(f.readText())
+            Config.fromJson(text)
         } catch (e: Exception) {
-            Log.w(TAG, "config.json unreadable, using defaults: ${e.message}")
-            c ?: Config.androidFirstRun()
+            // AND-06: keep a copy of what was there before anything can overwrite it.
+            val backup = File(dir, "$FILE_NAME.corrupt-$nowMs")
+            try {
+                f.copyTo(backup, overwrite = true)
+                lastCorruptBackup = backup.name
+            } catch (io: Exception) {
+                Log.w(TAG, "Could not back up unreadable config.json: ${io.message}")
+            }
+            Log.w(TAG, "config.json unreadable, using defaults; copy saved as ${backup.name}: ${e.message}")
+            if (c != null && cachedPath == f.path) c else Config.androidFirstRun()
         }
-        cached = loaded
-        cachedMtime = mtime
+        remember(f, loaded)
         loaded
     }
 
-    fun save(context: Context, config: Config) = synchronized(lock) {
-        val f = file(context)
+    internal fun saveIn(dir: File, config: Config) = synchronized(lock) {
+        val f = File(dir, FILE_NAME)
         AtomicFile.write(f, config.toJson())
-        cached = config
-        cachedMtime = f.lastModified()
+        remember(f, config)
         Log.i(TAG, "Config saved: times=${config.pillTimes}")
+    }
+
+    private fun remember(f: File, c: Config) {
+        cached = c
+        cachedPath = f.path
+        cachedMtime = f.lastModified()
     }
 
     /** Reads a config.json chosen with the Storage Access Framework. Throws on invalid JSON. */
@@ -64,15 +90,30 @@ object ConfigStore {
     }
 }
 
-/** Write-then-rename so a crash mid-write never leaves a truncated file. */
+/**
+ * Crash-safe file writes (AND-05): androidx [androidx.core.util.AtomicFile] writes a side
+ * file, fsyncs it, then renames it over the target. Reads go through the same class so a
+ * leftover side file from an interrupted write is cleaned up first.
+ */
 object AtomicFile {
     fun write(target: File, text: String) {
         target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, target.name + ".tmp")
-        tmp.writeText(text)
-        if (!tmp.renameTo(target)) {
-            target.writeText(text)
-            tmp.delete()
+        val af = androidx.core.util.AtomicFile(target)
+        val out = af.startWrite()
+        try {
+            out.write(text.toByteArray(Charsets.UTF_8))
+            af.finishWrite(out)
+        } catch (e: Exception) {
+            af.failWrite(out)
+            throw e
         }
     }
+
+    /** The file's text, or null if it does not exist. */
+    fun read(target: File): String? =
+        try {
+            androidx.core.util.AtomicFile(target).readFully().toString(Charsets.UTF_8)
+        } catch (e: FileNotFoundException) {
+            null
+        }
 }

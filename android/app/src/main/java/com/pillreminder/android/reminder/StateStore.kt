@@ -135,7 +135,13 @@ data class ReminderState(
                 val it = h.keys()
                 while (it.hasNext()) {
                     val k = it.next()
-                    val e = h.optJSONObject(k) ?: continue
+                    val e = h.optJSONObject(k)
+                    if (e == null) {
+                        // v1 macOS: `handled` maps a key to a plain date (when it was resolved),
+                        // with no outcome. Read as taken / legacy (plan §4.6).
+                        instantMs(h.opt(k))?.let { at -> handled[k] = Handled(at, Outcome.TAKEN, source = "legacy") }
+                        continue
+                    }
                     val rawSource = if (e.has("source") && !e.isNull("source")) e.optString("source") else null
                     val source = if (v1) SOURCE_UNKNOWN else normalizeSource(rawSource)
                     val correctedFrom = (if (e.isNull("corrected_from")) null else e.optString("corrected_from", ""))
@@ -278,7 +284,8 @@ object StateStore {
             }
             StateMigration.Action.CORRUPT -> {
                 val backup = File(dir, "$FILE_NAME.corrupt-$nowMs")
-                AtomicFile.write(backup, text!!)
+                // Byte-exact copy (like ConfigStore): bytes that are not valid UTF-8 survive.
+                f.copyTo(backup, overwrite = true)
                 AtomicFile.write(f, r.state.toJson())
                 lastCorruptBackup = backup.name
                 Log.w(TAG, "state.json unreadable; copy saved as ${backup.name}, records reset")

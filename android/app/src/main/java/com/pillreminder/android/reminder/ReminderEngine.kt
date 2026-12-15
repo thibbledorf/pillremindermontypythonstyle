@@ -108,7 +108,7 @@ object ReminderEngine {
                 val candidates = s.timesLog.flatMap { it.times }.mapNotNull { Config.parseTime(it) }.distinctBy { it.label }
                 val snapshot = s
                 val due = Schedule.dueSlots(now, zone, candidates, cfg.catchUpMinutes, s.handled.keys) {
-                    Schedule.slotExisted(it.key, snapshot, zone)
+                    Schedule.slotExisted(it.key, snapshot, zone, nowMs)
                 }
                 if (due.isNotEmpty()) {
                     val latest = due.last()

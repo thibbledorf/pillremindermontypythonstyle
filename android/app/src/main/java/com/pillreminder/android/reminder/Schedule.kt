@@ -73,13 +73,21 @@ object Schedule {
     }
 
     /**
+     * `initialized_at` as used for slot existence. An initialized state without the field
+     * (hand-edited or written by another build) is treated like a recovered one:
+     * `now − RETAIN_DAYS` (same rule as [StateMigration.recovered]). Not initialized: null.
+     */
+    fun effectiveInitializedAt(state: ReminderState, nowMs: Long): Long? =
+        state.initializedAt ?: if (state.initialized) nowMs - RETAIN_DAYS * 86_400_000L else null
+
+    /**
      * True if the slot really existed: it has a record, or it is at or after `initialized_at`
      * and its time was in the `times_log` entry effective at that instant.
      */
-    fun slotExisted(key: String, state: ReminderState, zone: ZoneId): Boolean {
+    fun slotExisted(key: String, state: ReminderState, zone: ZoneId, nowMs: Long): Boolean {
         if (state.handled.containsKey(key)) return true
         val at = parseKey(key) ?: return false
-        val initializedAt = state.initializedAt ?: return false
+        val initializedAt = effectiveInitializedAt(state, nowMs) ?: return false
         val ms = millisOf(at, zone)
         if (ms < initializedAt) return false
         val times = timesAt(ms, state.timesLog) ?: return false
@@ -87,10 +95,10 @@ object Schedule {
     }
 
     /** Slots of [day] that existed according to `times_log` and `initialized_at`, earliest first. */
-    fun existingSlots(day: LocalDate, state: ReminderState, zone: ZoneId): List<Slot> {
+    fun existingSlots(day: LocalDate, state: ReminderState, zone: ZoneId, nowMs: Long): List<Slot> {
         val candidates = state.timesLog.flatMap { it.times }.mapNotNull { Config.parseTime(it) }.distinctBy { it.label }
         return slotsForDay(day, candidates)
-            .filter { slotExisted(it.key, state, zone) }
+            .filter { slotExisted(it.key, state, zone, nowMs) }
             .sortedBy { millisOf(it.at, zone) }
     }
 
@@ -204,7 +212,7 @@ object Schedule {
     fun dayRows(day: LocalDate, now: Instant, zone: ZoneId, state: ReminderState, catchUpMinutes: Int): List<DoseRow> {
         val keys = LinkedHashSet<String>()
         for (k in state.handled.keys) if (parseKey(k)?.toLocalDate() == day) keys.add(k)
-        for (s in existingSlots(day, state, zone)) keys.add(s.key)
+        for (s in existingSlots(day, state, zone, now.toEpochMilli())) keys.add(s.key)
         return keys.mapNotNull { k -> parseKey(k)?.let { k to it } }
             .sortedBy { (_, at) -> instantOf(at, zone) }
             .map { (key, at) ->

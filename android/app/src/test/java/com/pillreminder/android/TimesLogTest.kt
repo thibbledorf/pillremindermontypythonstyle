@@ -25,6 +25,7 @@ class TimesLogTest {
     private fun inst(s: String): Instant = LocalDateTime.parse(s).atZone(zone).toInstant()
     private fun ms(s: String): Long = inst(s).toEpochMilli()
     private val installed = ms("2026-12-01T12:00")
+    private val now = ms("2026-12-15T12:00")
 
     private fun state(
         log: List<TimesEntry> = listOf(TimesEntry(installed, four)),
@@ -55,11 +56,11 @@ class TimesLogTest {
         val s = state(log)
         val candidates = log.flatMap { it.times }.mapNotNull { Config.parseTime(it) }.distinctBy { it.label }
         val due = Schedule.dueSlots(inst("2026-12-15T10:05"), zone, candidates, 180, s.handled.keys) {
-            Schedule.slotExisted(it.key, s, zone)
+            Schedule.slotExisted(it.key, s, zone, now)
         }
         assertTrue(due.none { it.key == "2026-12-15 10:00" })
-        assertFalse(Schedule.slotExisted("2026-12-15 10:00", s, zone))
-        assertTrue(Schedule.slotExisted("2026-12-16 10:00", s, zone))
+        assertFalse(Schedule.slotExisted("2026-12-15 10:00", s, zone, now))
+        assertTrue(Schedule.slotExisted("2026-12-16 10:00", s, zone, now))
         // ...and the row does not show a false "Missed (no reminder fired)" later today.
         assertTrue(rows(s, "2026-12-15", "2026-12-15T16:00").none { it.label == "10:00" })
     }
@@ -90,8 +91,8 @@ class TimesLogTest {
         val at = ms("2026-12-15T15:00")
         val s = state(log = listOf(TimesEntry(at, four)), initializedAt = at)
         assertEquals(listOf("17:00", "21:00"), rows(s, "2026-12-15", "2026-12-15T16:00").map { it.label })
-        assertFalse(Schedule.slotExisted("2026-12-15 07:00", s, zone))
-        assertFalse(Schedule.slotExisted("2026-12-15 13:00", s, zone))
+        assertFalse(Schedule.slotExisted("2026-12-15 07:00", s, zone, now))
+        assertFalse(Schedule.slotExisted("2026-12-15 13:00", s, zone, now))
     }
 
     @Test
@@ -137,15 +138,26 @@ class TimesLogTest {
     fun springForwardSlotExistsAndUnknownTimeDoesNot() {
         // C10: 02:30 is in times_log and resolves to 03:30 EDT; 02:15 never existed.
         val s = state(log = listOf(TimesEntry(ms("2026-03-01T00:00"), listOf("02:30"))), initializedAt = ms("2026-03-01T00:00"))
-        assertTrue(Schedule.slotExisted("2026-03-08 02:30", s, zone))
-        assertFalse(Schedule.slotExisted("2026-03-08 02:15", s, zone))
-        assertEquals(1, Schedule.existingSlots(LocalDate.parse("2026-03-08"), s, zone).size)
+        assertTrue(Schedule.slotExisted("2026-03-08 02:30", s, zone, now))
+        assertFalse(Schedule.slotExisted("2026-03-08 02:15", s, zone, now))
+        assertEquals(1, Schedule.existingSlots(LocalDate.parse("2026-03-08"), s, zone, now).size)
     }
 
     @Test
     fun notInitializedMeansNoSlotsExist() {
         val s = ReminderState(timesLog = listOf(TimesEntry(installed, four)))
-        assertFalse(Schedule.slotExisted("2026-12-15 07:00", s, zone))
-        assertTrue(Schedule.slotExisted("2026-12-15 07:00", s.copy(handled = mapOf("2026-12-15 07:00" to Handled(0L, Outcome.TAKEN))), zone))
+        assertFalse(Schedule.slotExisted("2026-12-15 07:00", s, zone, now))
+        assertTrue(Schedule.slotExisted("2026-12-15 07:00", s.copy(handled = mapOf("2026-12-15 07:00" to Handled(0L, Outcome.TAKEN))), zone, now))
+    }
+
+    @Test
+    fun initializedWithoutInitializedAtCountsFromNowMinusRetainDays() {
+        // PR #12 review note: treat a missing initialized_at like StateMigration.recovered.
+        val s = ReminderState(initialized = true, initializedAt = null, timesLog = listOf(TimesEntry(installed, four)))
+        assertEquals(now - Schedule.RETAIN_DAYS * 86_400_000L, Schedule.effectiveInitializedAt(s, now))
+        assertTrue(Schedule.slotExisted("2026-12-14 21:00", s, zone, now))
+        assertTrue(Schedule.slotExisted("2026-12-12 13:00", s, zone, now))
+        assertFalse(Schedule.slotExisted("2026-12-12 07:00", s, zone, now))
+        assertEquals(null, Schedule.effectiveInitializedAt(s.copy(initialized = false), now))
     }
 }

@@ -10,7 +10,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -28,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.pillreminder.android.phrases.PhraseCache
 import com.pillreminder.android.reminder.Notifications
 import com.pillreminder.android.reminder.ReminderEngine
+import com.pillreminder.android.ui.theme.PillReminderTheme
 
 class MainActivity : ComponentActivity() {
     private val resumeTick = mutableIntStateOf(0)
@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            PillReminderTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     AppRoot(resumeTick.intValue, onPermissionsChanged = { resumeTick.intValue++ })
                 }

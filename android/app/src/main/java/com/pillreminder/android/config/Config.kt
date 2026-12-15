@@ -12,7 +12,7 @@ import java.util.Locale
  */
 data class Config(
     val pillTimes: List<String> = listOf("07:00", "13:00", "17:00", "21:00"),
-    val malady: String = "Parkinson's",
+    val malady: String = "",                    // set by the user; empty is spoken as "your condition" (D3)
     val voiceGender: String = "male",           // male | female
     val voiceAccent: String = "british",        // british | american | australian | irish
     val voiceName: String = "",                 // exact voice name; overrides gender/accent

@@ -36,7 +36,7 @@ class ConfigTest {
     fun defaultsMatchReference() {
         val d = Config()
         assertEquals(listOf("07:00", "13:00", "17:00", "21:00"), d.pillTimes)
-        assertEquals("Parkinson's", d.malady)
+        assertEquals("", d.malady)
         assertEquals("male", d.voiceGender)
         assertEquals("british", d.voiceAccent)
         assertEquals(175, d.speechRate)
@@ -73,7 +73,9 @@ class ConfigTest {
         val c = Config.fromJson(
             """{"pill_times":["07:00","13:00","17:00","21:00"],"malady":"Parkinson's","voice_gender":"male","voice_accent":"british","location":""}"""
         )
-        assertEquals(Config(), c)
+        // D3: an existing file keeps its malady; only the default for new installs changed.
+        assertEquals(Config(malady = "Parkinson's"), c)
+        assertEquals("", Config.fromJson("""{"pill_times":["07:00"]}""").malady)
     }
 
     @Test

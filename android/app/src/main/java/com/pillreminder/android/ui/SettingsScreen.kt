@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -23,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -124,134 +127,159 @@ fun SettingsScreen(vm: SettingsViewModel) {
         toast(context, if (errors.isEmpty()) "Saved" else "Saved; kept previous value for: ${errors.joinToString()}")
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Section("Pill times") {
-            for ((index, t) in times.withIndex()) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text(t, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { pickTime(context, t) { times[index] = it } }) { Text("Change") }
-                    TextButton(onClick = { times.removeAt(index) }) { Text("Remove") }
+    Column(Modifier.fillMaxSize()) {
+        // AND-09: shown only while the form differs from the saved config.
+        if (vm.isDirty) UnsavedChangesBar(onSave = { save() }, onDiscard = { vm.discard() })
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Section("Pill times") {
+                for ((index, t) in times.withIndex()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(t, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { pickTime(context, t) { times[index] = it } }) { Text("Change") }
+                        TextButton(onClick = { times.removeAt(index) }) { Text("Remove") }
+                    }
                 }
+                OutlinedButton(onClick = {
+                    pickTime(context, "12:00") { if (it !in times) times.add(it) }
+                }) { Text("Add time") }
             }
-            OutlinedButton(onClick = {
-                pickTime(context, "12:00") { if (it !in times) times.add(it) }
-            }) { Text("Add time") }
-        }
 
-        Section("Condition") {
-            OutlinedTextField(
-                value = malady,
-                onValueChange = { malady = it },
-                label = { Text("Malady (named in reminders; empty = \"your condition\")") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        Section("Voice") {
-            Text("Accent")
-            RadioGroup(Config.VOICE_ACCENTS, accent) { accent = it }
-            Text("Gender (only if the installed voices say so in their name)")
-            RadioGroup(Config.VOICE_GENDERS, gender) { gender = it }
-            OutlinedTextField(
-                value = voiceName,
-                onValueChange = { voiceName = it },
-                label = { Text("Exact Android voice name (optional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            NumberField("Speech rate (words/min, 175 = normal)", speechRate) { speechRate = it }
-            NumberField("Minimum alarm volume % (0 = leave alone)", minVolume) { minVolume = it }
-            OutlinedButton(onClick = {
-                save()
-                Speaker.speak(context, listOf(Phrases.TEST_VOICE))
-            }) { Text("Save and test voice") }
-        }
-
-        Section("Nagging") {
-            NumberField("Repeat every N seconds (min 15)", repeatSeconds) { repeatSeconds = it }
-            NumberField("Give up after N minutes", giveUp) { giveUp = it }
-            NumberField("Catch up missed doses within N minutes", catchUp) { catchUp = it }
-        }
-
-        Section("Phrase source") {
-            Text("Built-in phrases are always available. Network sources are off unless you choose one.")
-            RadioGroup(Config.PHRASE_SOURCES, source) { source = it }
-            OutlinedTextField(
-                value = aiShare,
-                onValueChange = { aiShare = it },
-                label = { Text("Share of reminders using AI phrases (0.0–1.0)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (source == "claude") {
-                Text(if (hasKey) "Claude API key: stored on this device" else "Claude API key: not set")
+            Section("Condition") {
                 OutlinedTextField(
-                    value = apiKeyInput,
-                    onValueChange = { apiKeyInput = it },
-                    label = { Text("Anthropic API key") },
+                    value = malady,
+                    onValueChange = { malady = it },
+                    label = { Text("Malady (named in reminders; empty = \"your condition\")") },
                     singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    // AND-15: tells the keyboard not to learn or suggest the key.
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Section("Voice") {
+                Text("Accent")
+                RadioGroup(Config.VOICE_ACCENTS, accent) { accent = it }
+                Text("Gender (only if the installed voices say so in their name)")
+                RadioGroup(Config.VOICE_GENDERS, gender) { gender = it }
+                OutlinedTextField(
+                    value = voiceName,
+                    onValueChange = { voiceName = it },
+                    label = { Text("Exact Android voice name (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                NumberField("Speech rate (words/min, 175 = normal)", speechRate) { speechRate = it }
+                NumberField("Minimum alarm volume % (0 = leave alone)", minVolume) { minVolume = it }
+                OutlinedButton(onClick = {
+                    save()
+                    Speaker.speak(context, listOf(Phrases.TEST_VOICE))
+                }) { Text("Save and test voice") }
+            }
+
+            Section("Nagging") {
+                NumberField("Repeat every N seconds (min 15)", repeatSeconds) { repeatSeconds = it }
+                NumberField("Give up after N minutes", giveUp) { giveUp = it }
+                NumberField("Catch up missed doses within N minutes", catchUp) { catchUp = it }
+            }
+
+            Section("Phrase source") {
+                Text("Built-in phrases are always available. Network sources are off unless you choose one.")
+                RadioGroup(Config.PHRASE_SOURCES, source) { source = it }
+                OutlinedTextField(
+                    value = aiShare,
+                    onValueChange = { aiShare = it },
+                    label = { Text("Share of reminders using AI phrases (0.0–1.0)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (source == "claude") {
+                    Text(if (hasKey) "Claude API key: stored on this device" else "Claude API key: not set")
+                    OutlinedTextField(
+                        value = apiKeyInput,
+                        onValueChange = { apiKeyInput = it },
+                        label = { Text("Anthropic API key") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        // AND-15: tells the keyboard not to learn or suggest the key.
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            SecretStore.setAnthropicKey(context, apiKeyInput)
+                            apiKeyInput = ""
+                            hasKey = SecretStore.anthropicKey(context) != null
+                            toast(context, if (hasKey) "Key saved" else "Key cleared")
+                        }) { Text("Save key") }
+                        OutlinedButton(onClick = {
+                            SecretStore.setAnthropicKey(context, null)
+                            hasKey = false
+                            toast(context, "Key cleared")
+                        }) { Text("Clear key") }
+                    }
+                }
+                if (source == "ollama") {
+                    OutlinedTextField(
+                        value = ollamaUrl,
+                        onValueChange = { ollamaUrl = it },
+                        label = { Text("Ollama URL (e.g. http://192.168.1.20:11434)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = ollamaModel,
+                        onValueChange = { ollamaModel = it },
+                        label = { Text("Ollama model") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Text(PhraseCache.statusText(context), style = MaterialTheme.typography.bodySmall)
+            }
+
+            Button(onClick = { save() }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text(SettingsForm.SAVE_LABEL) }
+
+            Section("config.json") {
+                Text(
+                    "Same format as the macOS and Windows apps. Settings this app does not use yet " +
+                        "(location, voice_ack, news_and_weather, api_port, and any unknown keys) are kept as they are.",
+                    style = MaterialTheme.typography.bodySmall,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        SecretStore.setAnthropicKey(context, apiKeyInput)
-                        apiKeyInput = ""
-                        hasKey = SecretStore.anthropicKey(context) != null
-                        toast(context, if (hasKey) "Key saved" else "Key cleared")
-                    }) { Text("Save key") }
                     OutlinedButton(onClick = {
-                        SecretStore.setAnthropicKey(context, null)
-                        hasKey = false
-                        toast(context, "Key cleared")
-                    }) { Text("Clear key") }
+                        importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                    }) { Text("Import…") }
+                    OutlinedButton(onClick = { exportLauncher.launch("config.json") }) { Text("Export…") }
                 }
             }
-            if (source == "ollama") {
-                OutlinedTextField(
-                    value = ollamaUrl,
-                    onValueChange = { ollamaUrl = it },
-                    label = { Text("Ollama URL (e.g. http://192.168.1.20:11434)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = ollamaModel,
-                    onValueChange = { ollamaModel = it },
-                    label = { Text("Ollama model") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Text(PhraseCache.statusText(context), style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(24.dp))
         }
+    }
+}
 
-        Button(onClick = { save() }, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text("Save settings") }
-
-        Section("config.json") {
+/** AND-09 unsaved-changes bar (text approved by Duck 2026-12-15). */
+@Composable
+private fun UnsavedChangesBar(onSave: () -> Unit, onDiscard: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
             Text(
-                "Same format as the macOS and Windows apps. Settings this app does not use yet " +
-                    "(location, voice_ack, news_and_weather, api_port, and any unknown keys) are kept as they are.",
-                style = MaterialTheme.typography.bodySmall,
+                SettingsForm.UNSAVED_MESSAGE,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                }) { Text("Import…") }
-                OutlinedButton(onClick = { exportLauncher.launch("config.json") }) { Text("Export…") }
-            }
+            Button(onClick = onSave, modifier = Modifier.heightIn(min = 48.dp)) { Text(SettingsForm.SAVE_LABEL) }
+            OutlinedButton(onClick = onDiscard, modifier = Modifier.heightIn(min = 48.dp)) { Text(SettingsForm.DISCARD_LABEL) }
         }
-        Spacer(Modifier.height(24.dp))
     }
 }
 

@@ -105,3 +105,11 @@ yarn-error.log
 coverage/
 .coverage
 htmlcov/
+
+# Android (android/ has its own .gitignore too)
+android/local.properties
+*.apk
+*.aab
+
+# Claude Code local settings
+.claude/

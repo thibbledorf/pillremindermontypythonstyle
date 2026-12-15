@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
@@ -91,40 +92,26 @@ fun SettingsScreen(vm: SettingsViewModel) {
         }
     }
 
+    // Every save path (bottom button, AND-09 bar, Save and test voice) runs this.
     fun save() {
-        val errors = ArrayList<String>()
-        fun intField(name: String, text: String, fallback: Int, range: IntRange): Int {
-            val v = text.trim().toIntOrNull()
-            if (v == null || v !in range) {
-                errors.add(name)
-                return fallback
-            }
-            return v
-        }
-        val share = aiShare.trim().toDoubleOrNull()?.takeIf { it in 0.0..1.0 }
-            ?: original.aiPhraseShare.also { errors.add("AI phrase share") }
-        val cfg = ConfigStore.current(context).copy(
-            pillTimes = times.toList().sortedBy { it },
-            malady = malady.trim(),
-            voiceAccent = accent,
-            voiceGender = gender,
-            voiceName = voiceName.trim(),
-            speechRate = intField("Speech rate", speechRate, original.speechRate, 80..400),
-            minVolume = intField("Minimum volume", minVolume, original.minVolume, 0..100),
-            repeatSeconds = intField("Repeat seconds", repeatSeconds, original.repeatSeconds, 15..3600),
-            giveUpMinutes = intField("Give-up minutes", giveUp, original.giveUpMinutes, 1..1440),
-            catchUpMinutes = intField("Catch-up minutes", catchUp, original.catchUpMinutes, 0..1440),
-            phraseSource = source,
-            aiPhraseShare = share,
-            ollamaUrl = ollamaUrl.trim(),
-            ollamaModel = ollamaModel.trim(),
-        )
-        ConfigStore.save(context, cfg)
-        vm.saved(cfg)
+        val outcome = vm.form().save(ConfigStore.current(context), original)
+        ConfigStore.save(context, outcome.config)
+        // Invalid number fields go back to the kept value; popup opens if any were invalid.
+        vm.saved(outcome)
         // reconcile appends the new pill_times to times_log (plan §4.6, AND-18).
         ReminderEngine.reconcile(context, "settings changed")
         PhraseCache.refill(context, 1, "settings changed")
-        toast(context, if (errors.isEmpty()) "Saved" else "Saved; kept previous value for: ${errors.joinToString()}")
+        if (!outcome.showInvalidNumberPopup) toast(context, SettingsForm.SAVED_TOAST)
+    }
+
+    if (vm.invalidNumberPopup) {
+        AlertDialog(
+            onDismissRequest = { vm.invalidNumberPopup = false },
+            confirmButton = {
+                TextButton(onClick = { vm.invalidNumberPopup = false }) { Text(SettingsForm.INVALID_NUMBER_OK) }
+            },
+            text = { Text(SettingsForm.INVALID_NUMBER_MESSAGE) },
+        )
     }
 
     Column(Modifier.fillMaxSize()) {

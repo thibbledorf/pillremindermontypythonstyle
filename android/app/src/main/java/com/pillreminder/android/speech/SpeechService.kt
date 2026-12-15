@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Handler
 import android.os.IBinder
@@ -79,6 +80,9 @@ class SpeechService : Service(), TextToSpeech.OnInitListener {
     private var lastUtteranceId: String? = null
     private var utteranceCounter = 0
     private var wakeLock: PowerManager.WakeLock? = null
+    private var restoreVolumeTo: Int? = null
+    private var raisedVolumeTo: Int? = null
+    private var focusRequest: AudioFocusRequest? = null
     private val deadline = Runnable {
         Log.w(TAG, "Speech deadline reached — stopping")
         finish()
@@ -149,15 +153,15 @@ class SpeechService : Service(), TextToSpeech.OnInitListener {
         }
         ready = true
         val cfg = ConfigStore.current(this)
-        engine.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-        )
+        val attributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        engine.setAudioAttributes(attributes)
         applyVoice(engine, cfg)
         engine.setSpeechRate(VoicePicker.rateFor(cfg.speechRate))
         ensureAudible(cfg.minVolume)
+        requestFocus(attributes)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
 
@@ -209,18 +213,59 @@ class SpeechService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    /** Port of macOS `Audio.ensureAudible`: raise the alarm stream to at least min_volume %. */
+    /**
+     * Port of macOS `Audio.ensureAudible`: raise the alarm stream to at least min_volume %.
+     * The previous level is remembered and put back when the service ends (AND-14).
+     */
     private fun ensureAudible(minVolume: Int) {
-        if (minVolume <= 0) return
         try {
             val am = getSystemService(AudioManager::class.java)
-            val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            val target = Math.ceil(max * minVolume.coerceAtMost(100) / 100.0).toInt()
-            if (am.getStreamVolume(AudioManager.STREAM_ALARM) < target) {
+            val current = am.getStreamVolume(AudioManager.STREAM_ALARM)
+            val target = VolumePolicy.raiseTarget(current, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), minVolume)
+            if (target != null) {
                 am.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
+                restoreVolumeTo = current
+                raisedVolumeTo = target
             }
         } catch (e: Exception) {
             Log.w(TAG, "Could not raise alarm volume: ${e.message}")
+        }
+    }
+
+    private fun restoreVolume() {
+        val original = restoreVolumeTo ?: return
+        restoreVolumeTo = null
+        try {
+            val am = getSystemService(AudioManager::class.java)
+            // Leave it alone if the user changed the volume while we were speaking.
+            if (am.getStreamVolume(AudioManager.STREAM_ALARM) == raisedVolumeTo) {
+                am.setStreamVolume(AudioManager.STREAM_ALARM, original, 0)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not restore alarm volume: ${e.message}")
+        }
+    }
+
+    /** Transient focus so music or a podcast ducks or pauses while the reminder is spoken (AND-14). */
+    private fun requestFocus(attributes: AudioAttributes) {
+        try {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(attributes)
+                .build()
+            getSystemService(AudioManager::class.java).requestAudioFocus(req)
+            focusRequest = req
+        } catch (e: Exception) {
+            Log.w(TAG, "Audio focus not granted: ${e.message}")
+        }
+    }
+
+    private fun abandonFocus() {
+        val req = focusRequest ?: return
+        focusRequest = null
+        try {
+            getSystemService(AudioManager::class.java).abandonAudioFocusRequest(req)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not abandon audio focus: ${e.message}")
         }
     }
 
@@ -236,9 +281,21 @@ class SpeechService : Service(), TextToSpeech.OnInitListener {
         handler.removeCallbacks(deadline)
         try { tts?.shutdown() } catch (_: Exception) {}
         tts = null
+        restoreVolume()
+        abandonFocus()
         wakeLock?.let { if (it.isHeld) it.release() }
         running = false
         super.onDestroy()
+    }
+}
+
+/** Pure volume rule for [SpeechService.ensureAudible], so it can be unit-tested. */
+object VolumePolicy {
+    /** Level to raise the alarm stream to, or null if it is already loud enough or min is 0. */
+    fun raiseTarget(current: Int, max: Int, minVolume: Int): Int? {
+        if (minVolume <= 0 || max <= 0) return null
+        val target = Math.ceil(max * minVolume.coerceAtMost(100) / 100.0).toInt()
+        return if (current < target) target else null
     }
 }
 

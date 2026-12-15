@@ -27,9 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,26 +44,26 @@ import com.pillreminder.android.speech.Speaker
 import java.util.Locale
 
 @Composable
-fun SettingsScreen(onConfigReplaced: () -> Unit) {
+fun SettingsScreen(vm: SettingsViewModel) {
     val context = LocalContext.current
-    val original = remember { ConfigStore.current(context) }
-
-    val times = remember { mutableStateListOf<String>().apply { addAll(original.parsedTimes.map { it.label }) } }
-    var malady by remember { mutableStateOf(original.malady) }
-    var accent by remember { mutableStateOf(original.voiceAccent) }
-    var gender by remember { mutableStateOf(original.voiceGender) }
-    var voiceName by remember { mutableStateOf(original.voiceName) }
-    var speechRate by remember { mutableStateOf(original.speechRate.toString()) }
-    var minVolume by remember { mutableStateOf(original.minVolume.toString()) }
-    var repeatSeconds by remember { mutableStateOf(original.repeatSeconds.toString()) }
-    var giveUp by remember { mutableStateOf(original.giveUpMinutes.toString()) }
-    var catchUp by remember { mutableStateOf(original.catchUpMinutes.toString()) }
-    var source by remember { mutableStateOf(original.phraseSource.lowercase()) }
-    var aiShare by remember { mutableStateOf(original.aiPhraseShare.toString()) }
-    var ollamaUrl by remember { mutableStateOf(original.ollamaUrl) }
-    var ollamaModel by remember { mutableStateOf(original.ollamaModel) }
-    var apiKeyInput by remember { mutableStateOf("") }
-    var hasKey by remember { mutableStateOf(SecretStore.anthropicKey(context) != null) }
+    // AND-09: the form lives in the ViewModel, so unsaved edits survive a tab switch.
+    val original = vm.original
+    val times = vm.times
+    var malady by vm::malady
+    var accent by vm::accent
+    var gender by vm::gender
+    var voiceName by vm::voiceName
+    var speechRate by vm::speechRate
+    var minVolume by vm::minVolume
+    var repeatSeconds by vm::repeatSeconds
+    var giveUp by vm::giveUp
+    var catchUp by vm::catchUp
+    var source by vm::source
+    var aiShare by vm::aiShare
+    var ollamaUrl by vm::ollamaUrl
+    var ollamaModel by vm::ollamaModel
+    var apiKeyInput by vm::apiKeyInput
+    var hasKey by vm::hasKey
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -74,7 +71,7 @@ fun SettingsScreen(onConfigReplaced: () -> Unit) {
                 ConfigStore.importFrom(context, uri)
                 ReminderEngine.reconcile(context, "config imported")
                 toast(context, "Settings imported")
-                onConfigReplaced()
+                vm.reload()
             } catch (e: Exception) {
                 toast(context, "Import failed: not a valid config.json (${e.message})")
             }
@@ -120,6 +117,8 @@ fun SettingsScreen(onConfigReplaced: () -> Unit) {
             ollamaModel = ollamaModel.trim(),
         )
         ConfigStore.save(context, cfg)
+        vm.saved(cfg)
+        // reconcile appends the new pill_times to times_log (plan §4.6, AND-18).
         ReminderEngine.reconcile(context, "settings changed")
         PhraseCache.refill(context, 1, "settings changed")
         toast(context, if (errors.isEmpty()) "Saved" else "Saved; kept previous value for: ${errors.joinToString()}")

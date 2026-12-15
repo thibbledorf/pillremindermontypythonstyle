@@ -39,16 +39,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.pillreminder.android.config.ConfigStore
 import com.pillreminder.android.phrases.Phrases
 import com.pillreminder.android.reminder.AlarmScheduler
+import com.pillreminder.android.reminder.DoseStatus
 import com.pillreminder.android.reminder.ReminderEngine
-import com.pillreminder.android.reminder.ReminderEngine.DoseStatus
-import com.pillreminder.android.reminder.Schedule
 import com.pillreminder.android.speech.Speaker
 import kotlinx.coroutines.delay
 import java.text.DateFormat
-import java.time.LocalDateTime
 import java.util.Date
 
 private val Green = Color(0xFF2E7D32)
@@ -68,10 +65,9 @@ fun HomeScreen(resumeTick: Int, onRequestNotifications: () -> Unit) {
     // Reading these makes the screen recompose when any of them changes.
     @Suppress("UNUSED_VARIABLE") val refresh = Triple(version, resumeTick, clock)
 
-    val cfg = ConfigStore.current(context)
     val state = ReminderEngine.state(context)
     val doses = ReminderEngine.today(context)
-    val next = Schedule.nextInfo(LocalDateTime.now(), cfg.parsedTimes)
+    val next = ReminderEngine.nextDose(context)
 
     Column(
         modifier = Modifier

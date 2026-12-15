@@ -200,6 +200,8 @@ fun SettingsScreen(onConfigReplaced: () -> Unit) {
                     label = { Text("Anthropic API key") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
+                    // AND-15: tells the keyboard not to learn or suggest the key.
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

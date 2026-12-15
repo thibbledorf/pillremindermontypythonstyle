@@ -95,7 +95,15 @@ object Notifications {
             .setContentIntent(openAppIntent(context))
             .setAutoCancel(true)
             .build()
-        notify(context, ID_MISSED_BASE + ((slot ?: "manual").hashCode() and 0xFFFF), n)
+        notify(context, missedId(slot), n)
+    }
+
+    /** Notification id of the missed alert for [slot]; shared by [postMissed] and [cancelMissed]. */
+    fun missedId(slot: String?): Int = ID_MISSED_BASE + ((slot ?: "manual").hashCode() and 0xFFFF)
+
+    /** Removes a lingering "NOT acknowledged" alert once the dose is marked taken (AND-08). */
+    fun cancelMissed(context: Context, slot: String) {
+        NotificationManagerCompat.from(context).cancel(missedId(slot))
     }
 
     fun speechNotification(context: Context): android.app.Notification =

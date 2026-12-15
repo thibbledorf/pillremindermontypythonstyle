@@ -40,8 +40,9 @@ android {
     }
 
     lint {
-        // First version: don't let lint findings block a build.
-        abortOnError = false
+        // Existing findings are recorded in lint-baseline.xml; anything new must be fixed (AND-19).
+        baseline = file("lint-baseline.xml")
+        abortOnError = true
     }
 
     testOptions {

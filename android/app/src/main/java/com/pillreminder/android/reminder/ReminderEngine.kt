@@ -12,8 +12,9 @@ import com.pillreminder.android.reminder.ReminderState.Outcome
 import com.pillreminder.android.speech.Speaker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.time.Clock
 import java.time.Instant
-import java.time.LocalDateTime
+import java.time.LocalDate
 import java.time.ZoneId
 
 /**
@@ -28,12 +29,13 @@ import java.time.ZoneId
  *  - A nag that finds the cycle older than give_up_minutes ends it: the slot is marked
  *    missed and a "NOT acknowledged" notification is posted.
  *  - A slot is only recorded as handled on acknowledge, give-up or supersede.
+ *  - Only slots that existed count (`times_log` and `initialized_at`, plan §4.6), so a
+ *    time added just after its minute does not fire at once (AND-18).
  */
 object ReminderEngine {
     private const val TAG = "ReminderEngine"
     const val SNOOZE_MINUTES = 10
     private const val NAG_GRACE_MS = 2_000L
-    private const val PRUNE_MS = 3L * 86_400_000L
 
     private val lock = Any()
     private val _version = MutableStateFlow(0L)
@@ -41,9 +43,18 @@ object ReminderEngine {
     /** Bumped on every state change so the UI can refresh. */
     val version: StateFlow<Long> = _version
 
-    private fun zone(): ZoneId = ZoneId.systemDefault()
-    private fun toMillis(t: LocalDateTime): Long = t.atZone(zone()).toInstant().toEpochMilli()
-    private fun toLocal(ms: Long): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone())
+    /** Test hook: a fixed clock. Null means the system clock in the *current* default zone. */
+    @Volatile internal var clockOverride: Clock? = null
+
+    /** Built per call so a time-zone change is picked up immediately. */
+    fun clock(): Clock = clockOverride ?: Clock.system(ZoneId.systemDefault())
+
+    private fun loadState(app: Context, cfg: Config, clock: Clock): ReminderState =
+        StateStore.load(app, clock.millis(), clock.zone, cfg.parsedTimes.map { it.label })
+
+    private fun save(app: Context, cfg: Config, clock: Clock, s: ReminderState) {
+        StateStore.update(app, clock.millis(), clock.zone, cfg.parsedTimes.map { it.label }) { s }
+    }
 
     // MARK: - Tick
 
@@ -55,16 +66,22 @@ object ReminderEngine {
     fun reconcile(context: Context, reason: String, allowSpeech: Boolean = true) = synchronized(lock) {
         val app = context.applicationContext
         val cfg = ConfigStore.current(app)
-        val nowMs = System.currentTimeMillis()
-        val now = toLocal(nowMs)
+        val clock = clock()
+        val zone = clock.zone
+        val nowMs = clock.millis()
+        val now = Instant.ofEpochMilli(nowMs)
+        val times = cfg.parsedTimes.map { it.label }
         Log.i(TAG, "Reconcile ($reason)")
 
-        var s = StateStore.load(app)
-        s = s.copy(handled = s.handled.filterValues { it.at > nowMs - PRUNE_MS })
+        var s = loadState(app, cfg, clock)
+        if (s.initialized) s = s.copy(timesLog = Schedule.syncTimesLog(s.timesLog, times, nowMs))
+        val pruned = Schedule.pruneByDate(s, now.atZone(zone).toLocalDate(), zone)
+        if (pruned.droppedUnparsable.isNotEmpty()) Log.w(TAG, "Dropped unparsable keys: ${pruned.droppedUnparsable}")
+        s = pruned.state
 
         val active = s.active
         if (active != null) {
-            if (Schedule.isExpired(toLocal(active.since), now, cfg.giveUpMinutes)) {
+            if (Schedule.isExpired(active.since, nowMs, cfg.giveUpMinutes)) {
                 s = giveUp(app, s, active, nowMs)
             } else if (active.nextNag <= nowMs + NAG_GRACE_MS) {
                 s = runAttempt(app, cfg, s, active, nowMs, allowSpeech)
@@ -75,34 +92,46 @@ object ReminderEngine {
         }
 
         if (s.active == null) {
-            val due = Schedule.dueSlots(now, cfg.parsedTimes, cfg.catchUpMinutes, s.handled.keys)
             if (!s.initialized) {
                 // First run ever: don't nag about doses that passed before install.
+                val due = Schedule.dueSlots(now, zone, cfg.parsedTimes, cfg.catchUpMinutes, s.handled.keys)
                 val h = s.handled.toMutableMap()
                 for (d in due) h[d.key] = Handled(nowMs, Outcome.PREINSTALL)
-                s = s.copy(handled = h, initialized = true)
+                s = s.copy(
+                    handled = h,
+                    initialized = true,
+                    initializedAt = nowMs,
+                    timesLog = listOf(ReminderState.TimesEntry(nowMs, times)),
+                )
                 Log.i(TAG, "First run — ${due.size} earlier slot(s) marked as already handled")
-            } else if (due.isNotEmpty()) {
-                val latest = due.last()
-                val h = s.handled.toMutableMap()
-                // Several missed (long sleep / phone off): remind once, for the most recent.
-                for (d in due.dropLast(1)) {
-                    h[d.key] = Handled(nowMs, Outcome.SUPERSEDED)
-                    Log.w(TAG, "Slot ${d.key} superseded by later missed slot ${latest.key}")
+            } else {
+                val candidates = s.timesLog.flatMap { it.times }.mapNotNull { Config.parseTime(it) }.distinctBy { it.label }
+                val snapshot = s
+                val due = Schedule.dueSlots(now, zone, candidates, cfg.catchUpMinutes, s.handled.keys) {
+                    Schedule.slotExisted(it.key, snapshot, zone)
                 }
-                s = s.copy(handled = h)
-                s = startCycle(app, cfg, s, latest.key, nowMs, allowSpeech)
+                if (due.isNotEmpty()) {
+                    val latest = due.last()
+                    val h = s.handled.toMutableMap()
+                    // Several missed (long sleep / phone off): remind once, for the most recent.
+                    for (d in due.dropLast(1)) {
+                        h[d.key] = Handled(nowMs, Outcome.SUPERSEDED)
+                        Log.w(TAG, "Slot ${d.key} superseded by later missed slot ${latest.key}")
+                    }
+                    s = s.copy(handled = h)
+                    s = startCycle(app, cfg, s, latest.key, nowMs, allowSpeech)
+                }
             }
         }
 
-        save(app, s)
-        armWindow(app, cfg, s, now)
+        save(app, cfg, clock, s)
+        armWindow(app, cfg, s, now, zone)
         bump()
     }
 
-    private fun armWindow(app: Context, cfg: Config, s: ReminderState, now: LocalDateTime) {
+    private fun armWindow(app: Context, cfg: Config, s: ReminderState, now: Instant, zone: ZoneId) {
         val skip = s.handled.keys + listOfNotNull(s.active?.key)
-        val slots = Schedule.upcoming(now, cfg.parsedTimes, skip).map { toMillis(it.at) to it.key }
+        val slots = Schedule.upcoming(now, zone, cfg.parsedTimes, skip).map { Schedule.millisOf(it.at, zone) to it.key }
         AlarmScheduler.scheduleDoses(app, slots)
     }
 
@@ -142,52 +171,69 @@ object ReminderEngine {
 
     // MARK: - Public API
 
-    /** "I took them" from the notification or the app. Returns false if nothing was active. */
-    fun acknowledge(context: Context, source: String): Boolean {
-        val app = context.applicationContext
-        synchronized(lock) {
-            val s = StateStore.load(app)
-            val active = s.active ?: return false
-            val nowMs = System.currentTimeMillis()
-            val h = s.handled.toMutableMap()
-            if (active.key != null) h[active.key] = Handled(nowMs, Outcome.TAKEN)
-            save(app, s.copy(handled = h, active = null, lastAck = nowMs, lastAckSource = source))
-            AlarmScheduler.cancelNag(app)
-            Notifications.clearReminder(app)
-            Log.i(TAG, "Acknowledged via $source after ${active.attempt} attempt(s)")
-        }
+    /** Records the active cycle as taken. Caller holds [lock]. False if nothing was active. */
+    private fun ackActiveLocked(app: Context, cfg: Config, clock: Clock, s: ReminderState, source: String): Boolean {
+        val active = s.active ?: return false
+        val nowMs = clock.millis()
+        val h = s.handled.toMutableMap()
+        if (active.key != null) h[active.key] = Handled(nowMs, Outcome.TAKEN, source = source)
+        save(app, cfg, clock, s.copy(handled = h, active = null, lastAck = nowMs, lastAckSource = source))
+        AlarmScheduler.cancelNag(app)
+        Notifications.clearReminder(app)
+        Log.i(TAG, "Acknowledged via $source after ${active.attempt} attempt(s)")
+        return true
+    }
+
+    private fun afterAck(app: Context) {
         // News/weather briefing is not ported yet: say what macOS says when it is off.
         Speaker.speak(app, listOf(Phrases.acknowledgments.random(), Phrases.FAREWELL))
         PhraseCache.refill(app, 2, "after acknowledged reminder")
         reconcile(app, "after acknowledge")
-        return true
+    }
+
+    /** "I took them" from the notification or the app. Returns false if nothing was active. */
+    fun acknowledge(context: Context, source: String): Boolean {
+        val app = context.applicationContext
+        val acked = synchronized(lock) {
+            val cfg = ConfigStore.current(app)
+            val clock = clock()
+            ackActiveLocked(app, cfg, clock, loadState(app, cfg, clock), source)
+        }
+        if (acked) afterAck(app)
+        return acked
     }
 
     /** Marks one of today's doses taken from the Home screen (early, or after a give-up). */
     fun markTaken(context: Context, key: String) {
         val app = context.applicationContext
-        val activeKey = StateStore.load(app).active?.key
-        if (activeKey == key) {
-            acknowledge(app, "app")
-            return
+        // AND-07: the "is it the active one?" check and the write happen under one lock.
+        val wasActive = synchronized(lock) {
+            val cfg = ConfigStore.current(app)
+            val clock = clock()
+            val s = loadState(app, cfg, clock)
+            if (s.active != null && s.active.key == key) {
+                ackActiveLocked(app, cfg, clock, s, "app")
+            } else {
+                val h = s.handled.toMutableMap()
+                h[key] = Handled(clock.millis(), Outcome.TAKEN, source = "app")
+                save(app, cfg, clock, s.copy(handled = h))
+                false
+            }
         }
-        synchronized(lock) {
-            val s = StateStore.load(app)
-            val h = s.handled.toMutableMap()
-            h[key] = Handled(System.currentTimeMillis(), Outcome.TAKEN)
-            save(app, s.copy(handled = h))
-        }
-        reconcile(app, "dose $key marked taken")
+        Notifications.cancelMissed(app, key)
+        if (wasActive) afterAck(app) else reconcile(app, "dose $key marked taken")
     }
 
     /** Delays the next nag by [SNOOZE_MINUTES]. The give-up clock keeps running. */
     fun snooze(context: Context) {
         val app = context.applicationContext
         synchronized(lock) {
-            val s = StateStore.load(app)
+            val cfg = ConfigStore.current(app)
+            val clock = clock()
+            val s = loadState(app, cfg, clock)
             val active = s.active ?: return
-            val next = System.currentTimeMillis() + SNOOZE_MINUTES * 60_000L
-            save(app, s.copy(active = active.copy(nextNag = next)))
+            val next = clock.millis() + SNOOZE_MINUTES * 60_000L
+            save(app, cfg, clock, s.copy(active = active.copy(nextNag = next)))
             AlarmScheduler.scheduleNag(app, next)
             // The notification stays up so "I took them" is still one tap away.
             Speaker.stop(app)
@@ -200,60 +246,44 @@ object ReminderEngine {
     fun triggerNow(context: Context): Boolean {
         val app = context.applicationContext
         synchronized(lock) {
-            val s = StateStore.load(app)
+            val cfg = ConfigStore.current(app)
+            val clock = clock()
+            val s = loadState(app, cfg, clock)
             if (s.active != null) {
                 Log.i(TAG, "Trigger ignored — reminder already active")
                 return false
             }
-            save(app, startCycle(app, ConfigStore.current(app), s, null, System.currentTimeMillis()))
+            save(app, cfg, clock, startCycle(app, cfg, s, null, clock.millis()))
         }
         bump()
         return true
     }
 
-    fun state(context: Context): ReminderState = StateStore.load(context.applicationContext)
+    fun state(context: Context): ReminderState {
+        val app = context.applicationContext
+        return loadState(app, ConfigStore.current(app), clock())
+    }
 
     // MARK: - Home screen model
 
-    enum class DoseStatus(val label: String) {
-        TAKEN("Taken"),
-        MISSED("Missed (not acknowledged)"),
-        SUPERSEDED("Missed (superseded by a later dose)"),
-        SKIPPED("Before install"),
-        ACTIVE("Reminding now"),
-        DUE("Due"),
-        UPCOMING("Upcoming"),
-        LAPSED("Missed (no reminder fired)"),
-    }
-
-    data class TodayDose(val label: String, val key: String, val status: DoseStatus)
-
-    fun today(context: Context): List<TodayDose> {
+    /** Today's rows: records and slots that existed today (AND-23). */
+    fun today(context: Context): List<DoseRow> {
         val app = context.applicationContext
         val cfg = ConfigStore.current(app)
-        val s = StateStore.load(app)
-        val now = LocalDateTime.now()
-        return Schedule.slotsForDay(now.toLocalDate(), cfg.parsedTimes).map { slot ->
-            val label = cfg.parsedTimes.first { t -> slot.at.hour == t.hour && slot.at.minute == t.minute }.label
-            val h = s.handled[slot.key]
-            val status = when {
-                h != null -> when (h.outcome) {
-                    Outcome.TAKEN -> DoseStatus.TAKEN
-                    Outcome.MISSED -> DoseStatus.MISSED
-                    Outcome.SUPERSEDED -> DoseStatus.SUPERSEDED
-                    Outcome.PREINSTALL -> DoseStatus.SKIPPED
-                }
-                s.active?.key == slot.key -> DoseStatus.ACTIVE
-                slot.at.isAfter(now) -> DoseStatus.UPCOMING
-                java.time.Duration.between(slot.at, now).toMinutes() > cfg.catchUpMinutes -> DoseStatus.LAPSED
-                else -> DoseStatus.DUE
-            }
-            TodayDose(label, slot.key, status)
-        }
+        val clock = clock()
+        val s = loadState(app, cfg, clock)
+        val now = clock.instant()
+        return Schedule.dayRows(now.atZone(clock.zone).toLocalDate(), now, clock.zone, s, cfg.catchUpMinutes)
     }
 
-    private fun save(app: Context, s: ReminderState) {
-        StateStore.update(app) { s }
+    /** Next dose still to come, skipping handled and active slots, and minutes until it (AND-03). */
+    fun nextDose(context: Context): Pair<String, Int>? {
+        val app = context.applicationContext
+        val cfg = ConfigStore.current(app)
+        val clock = clock()
+        val s = loadState(app, cfg, clock)
+        val skip = s.handled.keys + listOfNotNull(s.active?.key)
+        return Schedule.nextDose(clock.instant(), clock.zone, cfg.parsedTimes, skip)
     }
 
     private fun bump() {

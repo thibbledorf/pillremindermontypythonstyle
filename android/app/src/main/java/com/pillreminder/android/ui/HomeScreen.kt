@@ -123,7 +123,7 @@ fun HomeScreen(resumeTick: Int, onRequestNotifications: () -> Unit) {
                         }
                         if (d.status != DoseStatus.TAKEN && d.status != DoseStatus.SKIPPED) {
                             Button(
-                                onClick = { ReminderEngine.markTaken(context, d.key) },
+                                onClick = { ReminderEngine.ackDue(context, d.key) },
                                 colors = ButtonDefaults.buttonColors(containerColor = Green),
                             ) { Text("I took them") }
                         }

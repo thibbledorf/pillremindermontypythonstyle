@@ -215,23 +215,27 @@ object Schedule {
         for (s in existingSlots(day, state, zone, now.toEpochMilli())) keys.add(s.key)
         return keys.mapNotNull { k -> parseKey(k)?.let { k to it } }
             .sortedBy { (_, at) -> instantOf(at, zone) }
-            .map { (key, at) ->
-                val h = state.handled[key]
-                val instant = instantOf(at, zone)
-                val status = when {
-                    h != null -> when (h.outcome) {
-                        ReminderState.Outcome.TAKEN -> DoseStatus.TAKEN
-                        ReminderState.Outcome.MISSED -> DoseStatus.MISSED
-                        ReminderState.Outcome.SUPERSEDED -> DoseStatus.SUPERSEDED
-                        ReminderState.Outcome.PREINSTALL -> DoseStatus.SKIPPED
-                    }
-                    state.active?.key == key -> DoseStatus.ACTIVE
-                    instant.isAfter(now) -> DoseStatus.UPCOMING
-                    Duration.between(instant, now).seconds > catchUpMinutes * 60L -> DoseStatus.LAPSED
-                    else -> DoseStatus.DUE
-                }
-                DoseRow(keyLabel(key), key, status)
+            .map { (key, at) -> DoseRow(keyLabel(key), key, statusOf(key, at, state, now, zone, catchUpMinutes)) }
+    }
+
+    /** Status of one slot (plan §1.2): the record wins, then active, upcoming, lapsed, due. */
+    fun statusOf(
+        key: String, at: LocalDateTime, state: ReminderState, now: Instant, zone: ZoneId, catchUpMinutes: Int,
+    ): DoseStatus {
+        val h = state.handled[key]
+        val instant = instantOf(at, zone)
+        return when {
+            h != null -> when (h.outcome) {
+                ReminderState.Outcome.TAKEN -> DoseStatus.TAKEN
+                ReminderState.Outcome.MISSED -> DoseStatus.MISSED
+                ReminderState.Outcome.SUPERSEDED -> DoseStatus.SUPERSEDED
+                ReminderState.Outcome.PREINSTALL -> DoseStatus.SKIPPED
             }
+            state.active?.key == key -> DoseStatus.ACTIVE
+            instant.isAfter(now) -> DoseStatus.UPCOMING
+            Duration.between(instant, now).seconds > catchUpMinutes * 60L -> DoseStatus.LAPSED
+            else -> DoseStatus.DUE
+        }
     }
 }
 
@@ -246,4 +250,25 @@ enum class DoseStatus(val label: String) {
     LAPSED("Missed (no reminder fired)"),
 }
 
-data class DoseRow(val label: String, val key: String, val status: DoseStatus)
+/**
+ * One dose row. [label] is "HH:mm". The extra fields are filled by [EngineCore.decorate]
+ * for the Home screen (plan §4.7):
+ *  - [takenAt] / [source] / [earlyAckedAt]: from the record, to show "Taken 13:02",
+ *    "Taken early (12:10)" or "Taken (corrected 07:30)".
+ *  - [inEarlyWindow]: an Upcoming row inside the early-ack window (D9) gets "I took them".
+ *  - [windowOpensAt]: start of that window, shown as "from HH:MM" outside it.
+ *  - [canUndo]: an early ack whose dose time is still ahead (D8).
+ *  - [correctable]: Missed / Superseded / Lapsed and inside the lookback (plan §4.8.1).
+ */
+data class DoseRow(
+    val label: String,
+    val key: String,
+    val status: DoseStatus,
+    val takenAt: Long? = null,
+    val source: String? = null,
+    val earlyAckedAt: Long? = null,
+    val inEarlyWindow: Boolean = false,
+    val windowOpensAt: Long? = null,
+    val canUndo: Boolean = false,
+    val correctable: Boolean = false,
+)

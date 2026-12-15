@@ -24,6 +24,7 @@ data class Config(
     val repeatSeconds: Int = 60,                // nag interval while unacknowledged
     val giveUpMinutes: Int = 90,                // stop nagging after this long unacknowledged
     val catchUpMinutes: Int = 180,              // fire a missed reminder if found within this window
+    val earlyAckWindowMinutes: Int = 120,       // "I took them" allowed this long before a dose (D8; 0 = off, max 720)
     val aiPhraseShare: Double = 0.6,            // chance a reminder uses an AI-generated phrase
     val cacheMax: Int = 200,
     val apiPort: Int = 5055,                    // macOS local API port (unused on Android, preserved)
@@ -33,6 +34,10 @@ data class Config(
     val extras: Map<String, Any?> = emptyMap(),
 ) {
     data class DoseTime(val label: String, val hour: Int, val minute: Int)
+
+    /** [earlyAckWindowMinutes] clamped to 0..720 (plan §4.3). 0 means early ack is off. */
+    val earlyAckWindow: Int
+        get() = earlyAckWindowMinutes.coerceIn(0, MAX_EARLY_ACK_WINDOW)
 
     /** Valid (hour, minute) pairs, sorted. Same rules as `Config.parsedTimes` in Swift. */
     val parsedTimes: List<DoseTime>
@@ -56,6 +61,7 @@ data class Config(
         values[K_REPEAT_SECONDS] = repeatSeconds
         values[K_GIVE_UP_MINUTES] = giveUpMinutes
         values[K_CATCH_UP_MINUTES] = catchUpMinutes
+        values[K_EARLY_ACK_WINDOW_MINUTES] = earlyAckWindowMinutes
         values[K_AI_PHRASE_SHARE] = aiPhraseShare
         values[K_CACHE_MAX] = cacheMax
         values[K_API_PORT] = apiPort
@@ -79,6 +85,8 @@ data class Config(
         const val K_REPEAT_SECONDS = "repeat_seconds"
         const val K_GIVE_UP_MINUTES = "give_up_minutes"
         const val K_CATCH_UP_MINUTES = "catch_up_minutes"
+        const val K_EARLY_ACK_WINDOW_MINUTES = "early_ack_window_minutes"
+        const val MAX_EARLY_ACK_WINDOW = 720
         const val K_AI_PHRASE_SHARE = "ai_phrase_share"
         const val K_CACHE_MAX = "cache_max"
         const val K_API_PORT = "api_port"
@@ -89,7 +97,7 @@ data class Config(
         val KNOWN_KEYS = setOf(
             K_PILL_TIMES, K_MALADY, K_VOICE_GENDER, K_VOICE_ACCENT, K_VOICE_NAME, K_SPEECH_RATE,
             K_LOCATION, K_VOICE_ACK, K_NEWS_AND_WEATHER, K_MIN_VOLUME, K_REPEAT_SECONDS,
-            K_GIVE_UP_MINUTES, K_CATCH_UP_MINUTES, K_AI_PHRASE_SHARE, K_CACHE_MAX, K_API_PORT,
+            K_GIVE_UP_MINUTES, K_CATCH_UP_MINUTES, K_EARLY_ACK_WINDOW_MINUTES, K_AI_PHRASE_SHARE, K_CACHE_MAX, K_API_PORT,
             K_PHRASE_SOURCE, K_OLLAMA_URL, K_OLLAMA_MODEL,
         )
 
@@ -137,6 +145,7 @@ data class Config(
                 repeatSeconds = int(o, K_REPEAT_SECONDS) ?: d.repeatSeconds,
                 giveUpMinutes = int(o, K_GIVE_UP_MINUTES) ?: d.giveUpMinutes,
                 catchUpMinutes = int(o, K_CATCH_UP_MINUTES) ?: d.catchUpMinutes,
+                earlyAckWindowMinutes = int(o, K_EARLY_ACK_WINDOW_MINUTES) ?: d.earlyAckWindowMinutes,
                 aiPhraseShare = dbl(o, K_AI_PHRASE_SHARE) ?: d.aiPhraseShare,
                 cacheMax = int(o, K_CACHE_MAX) ?: d.cacheMax,
                 apiPort = int(o, K_API_PORT) ?: d.apiPort,

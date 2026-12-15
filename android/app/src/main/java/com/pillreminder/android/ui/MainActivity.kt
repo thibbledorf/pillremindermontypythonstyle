@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.pillreminder.android.phrases.PhraseCache
 import com.pillreminder.android.reminder.Notifications
 import com.pillreminder.android.reminder.ReminderEngine
@@ -59,8 +60,13 @@ private fun AppRoot(resumeTick: Int, onPermissionsChanged: () -> Unit) {
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         onPermissionsChanged()
     }
+    val context = LocalContext.current
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33) {
+        val granted = notificationsAllowed(context)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            PermissionPrompt.shouldAutoRequest(Build.VERSION.SDK_INT, PermissionPrompt.alreadyAsked(context), granted)
+        ) {
+            PermissionPrompt.markAsked(context)
             notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }

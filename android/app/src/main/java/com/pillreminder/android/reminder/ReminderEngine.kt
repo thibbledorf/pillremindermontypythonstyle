@@ -191,8 +191,12 @@ object ReminderEngine {
         }
         when (result) {
             is EngineCore.EarlyAck.Acknowledged -> afterAck(app)
-            // Drops that dose's alarm.
-            is EngineCore.EarlyAck.Acked -> reconcile(app, "early ack ${result.key}")
+            is EngineCore.EarlyAck.Acked -> {
+                // One short line (plan §4.3); Undo stays silent.
+                EngineCore.earlyAckSpeech(result)?.let { Speaker.speak(app, it) }
+                // Drops that dose's alarm.
+                reconcile(app, "early ack ${result.key}")
+            }
             else -> bump()
         }
         return result

@@ -69,7 +69,13 @@ object Phrases {
     /** macOS `deliverBriefing` closing line when news_and_weather is off. */
     const val FAREWELL = "We shall bother you again at the next appointed hour. Farewell!"
 
-    const val TEST_VOICE = "I am Arthur, King of the Britons, and this is how I sound."
+    /**
+     * Spoken once after a successful early ack (plan §4.3, approved by Duck 2026-12-15).
+     * No {condition} token and no time. Not spoken on Undo, `already` or `outside_window`.
+     */
+    const val EARLY_ACK = "Early! Splendid! The Knights Who Say Ni shall leave you in peace until the next dose."
+
+    const val TEST_VOICE ="I am Arthur, King of the Britons, and this is how I sound."
 
     /**
      * Replaces [CONDITION_TOKEN] with the configured malady; an empty malady becomes

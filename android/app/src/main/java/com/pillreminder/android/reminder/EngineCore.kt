@@ -1,6 +1,7 @@
 package com.pillreminder.android.reminder
 
 import com.pillreminder.android.config.Config
+import com.pillreminder.android.phrases.Phrases
 import com.pillreminder.android.reminder.ReminderState.ActiveCycle
 import com.pillreminder.android.reminder.ReminderState.Handled
 import com.pillreminder.android.reminder.ReminderState.Outcome
@@ -219,6 +220,14 @@ object EngineCore {
         )
         return EarlyAck.Acked(target.key, minutes) to Step(next)
     }
+
+    /**
+     * What to speak after [acknowledgeEarly] (plan §4.3): the one early-ack line, only when
+     * the early ack was recorded ([EarlyAck.Acked]). Null for every other result; an active
+     * cycle acknowledged through the global entry speaks the normal acknowledgment instead.
+     */
+    fun earlyAckSpeech(result: EarlyAck): List<String>? =
+        if (result is EarlyAck.Acked) listOf(Phrases.EARLY_ACK) else null
 
     sealed interface Undo {
         data class Undone(val key: String) : Undo

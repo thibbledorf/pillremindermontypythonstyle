@@ -9,7 +9,7 @@
     "statuses": "taken, missed, superseded, before_install, reminding_now, due, upcoming, lapsed.",
     "effects": "attempt:<key>, give_up:<key>, rearm_nag, end_cycle, cancel_missed:<key>. A manual cycle uses the key 'manual'. 'effects' is the exact list; 'no_attempt' means no attempt effect.",
     "expect_handled": "A partial match per key; null means the key must be absent. original_at null means the field is null.",
-    "deviations": "B12 and B13 override catch_up_minutes: with the common value 180 their expected results cannot happen (13:00 and 17:00 are 540 and 300 min old at 22:00; 21:00 is 240 min old at 01:00). B15 expects only 13:00 preinstall (07:00 is outside catch-up on first run). See the note on each vector."
+    "deviations": "catch_up_minutes is 180 in every vector (no overrides). B12, B13 and B15 were rewritten for catch-up 180 per Duck 2026-12-15: each overrides pill_times so its original intent (supersede then fire; yesterday's dose fires after midnight; two passed slots preinstall on first run) holds inside 180 min. See the note on each vector."
   },
   "defaults": {
     "zone": "America/New_York",
@@ -147,22 +147,22 @@
     },
     {
       "id": "B12", "title": "Wake at 22:00 after sleeping from 12:00: earlier slots superseded, 21:00 fires",
-      "note": "catch_up_minutes overridden to 600; with 180, 13:00 and 17:00 are outside catch-up and stay unhandled (Lapsed).",
+      "note": "Rewritten for catch-up 180 (Duck, 2026-12-15). The default times are 4 h or more apart, so two due slots can never both sit inside 180 min; pill_times is overridden so 19:30 (150 min) and 20:30 (90 min) are inside catch-up with 21:00.",
       "given": {
-        "now": "2026-12-15T22:00", "catch_up_minutes": 600,
+        "now": "2026-12-15T22:00", "pill_times": ["07:00", "19:30", "20:30", "21:00"],
         "handled": { "2026-12-15 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-15T07:01" } }
       },
       "steps": [
         { "action": "tick", "expect": {
-          "handled": { "2026-12-15 13:00": { "outcome": "superseded" }, "2026-12-15 17:00": { "outcome": "superseded" } },
+          "handled": { "2026-12-15 19:30": { "outcome": "superseded" }, "2026-12-15 20:30": { "outcome": "superseded" } },
           "active": { "key": "2026-12-15 21:00", "attempt": 1 }, "effects": ["attempt:2026-12-15 21:00"] } }
       ]
     },
     {
-      "id": "B13", "title": "Wake at 01:00 after 20:00: yesterday's 21:00 fires",
-      "note": "catch_up_minutes overridden to 300; with 180, 21:00 is 240 min old at 01:00 and does not fire.",
+      "id": "B13", "title": "Wake at 01:00 after 20:00: yesterday's 22:30 fires",
+      "note": "Rewritten for catch-up 180 (Duck, 2026-12-15). 21:00 + 180 min is exactly midnight, so a 21:00 dose cannot fire after midnight; the last time is moved to 22:30 (150 min old at 01:00) to keep the cross-midnight case.",
       "given": {
-        "now": "2026-12-15T01:00", "catch_up_minutes": 300,
+        "now": "2026-12-15T01:00", "pill_times": ["07:00", "13:00", "17:00", "22:30"],
         "handled": {
           "2026-12-14 07:00": { "outcome": "taken", "source": "app", "at": "2026-12-14T07:01" },
           "2026-12-14 13:00": { "outcome": "taken", "source": "app", "at": "2026-12-14T13:01" },
@@ -170,7 +170,7 @@
         }
       },
       "steps": [
-        { "action": "tick", "expect": { "active": { "key": "2026-12-14 21:00", "attempt": 1 }, "effects": ["attempt:2026-12-14 21:00"] } }
+        { "action": "tick", "expect": { "active": { "key": "2026-12-14 22:30", "attempt": 1 }, "effects": ["attempt:2026-12-14 22:30"] } }
       ]
     },
     {
@@ -197,13 +197,14 @@
     },
     {
       "id": "B15", "title": "First run at 14:00 marks passed slots before install",
-      "note": "The plan expects 07:00 and 13:00 preinstall. First run marks only slots inside catch_up_minutes (macOS rule, plan 1.5 step 4): 13:00 (60 min). 07:00 (420 min) gets no record and, being before initialized_at, never existed, so it is not shown at all.",
-      "given": { "now": "2026-12-15T14:00", "initialized": false },
+      "note": "Rewritten for catch-up 180 (Duck, 2026-12-15). First run marks the due slots inside catch-up preinstall (plan 1.5 steps 3-4). 07:00 and 13:00 are 6 h apart, so both can never be inside 180 min; the first time is moved to 11:30 (150 min old at 14:00) so two passed slots are both preinstall.",
+      "given": { "now": "2026-12-15T14:00", "initialized": false, "pill_times": ["11:30", "13:00", "17:00", "21:00"] },
       "steps": [
         { "action": "tick", "expect": {
           "initialized": true, "active": null, "no_attempt": true,
-          "handled": { "2026-12-15 07:00": null, "2026-12-15 13:00": { "outcome": "preinstall" }, "2026-12-15 17:00": null } } },
+          "handled": { "2026-12-15 11:30": { "outcome": "preinstall" }, "2026-12-15 13:00": { "outcome": "preinstall" }, "2026-12-15 17:00": null } } },
         { "action": "render", "expect": { "today": [
+          { "label": "11:30", "status": "before_install" },
           { "label": "13:00", "status": "before_install" },
           { "label": "17:00", "status": "upcoming" },
           { "label": "21:00", "status": "upcoming" }

@@ -144,12 +144,15 @@ class CorrectionTest {
 
     @Test
     fun yesterdayInsideCatchUpIsDueNotCorrectable() {
-        // plan §4.8.2: a yesterday slot still inside catch-up may fire. (The plan's example says
-        // 00:30, but 21:00 + 180 min is 00:00, so 00:00 is the last minute it is still Due.)
+        // plan §4.8.2: a yesterday slot still inside catch-up may fire. With catch-up 180,
+        // 21:00 is Due up to 00:00; at 00:30 it is Lapsed and correctable (vector B14).
         val at = ms("2026-12-15T00:00")
         val row = EngineCore.yesterdayRows(state(), cfg, at, zone).single { it.label == "21:00" }
         assertEquals(DoseStatus.DUE, row.status)
         assertFalse(row.correctable)
+        val late = EngineCore.yesterdayRows(state(), cfg, ms("2026-12-15T00:30"), zone).single { it.label == "21:00" }
+        assertEquals(DoseStatus.LAPSED, late.status)
+        assertTrue(late.correctable)
     }
 
     @Test

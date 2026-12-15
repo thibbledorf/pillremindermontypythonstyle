@@ -54,7 +54,8 @@ most one button (§2).
   still be acknowledged). Otherwise collapsed with the summary "All doses taken" or
   "Nothing scheduled". The header toggles it.
 - A slot still inside catch-up is Due or Reminding now and gets the normal green "I took them",
-  because the engine may still fire it.
+  because the engine may still fire it. With catch-up 180, yesterday's 21:00 is Due up to 00:00;
+  at 00:30 it is Lapsed and correctable ("I took them anyway"), as in vector B14.
 
 ## 2. Dose-row visual states
 

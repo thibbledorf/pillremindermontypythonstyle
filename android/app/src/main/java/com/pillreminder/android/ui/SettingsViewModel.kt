@@ -51,6 +51,9 @@ data class SettingsForm(
         ollamaModel = ollamaModel.trim(),
     )
 
+    /** The form after "Clear saved voice": voice_name empty, so accent and gender apply once saved. */
+    fun withVoiceCleared(): SettingsForm = copy(voiceName = "")
+
     private fun int(t: String): String = t.trim().let { s -> s.toIntOrNull()?.toString() ?: s }
 
     /**
@@ -214,6 +217,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Discard on the unsaved-changes bar: drop the edits and reload the saved config. */
     fun discard() = reload()
+
+    /** "Clear saved voice": an unsaved edit; Save writes voice_name = "", Discard restores it. */
+    fun clearVoiceName() = setForm(form().withVoiceCleared())
 
     /**
      * Apply a save: the written config becomes the new baseline, the form shows [outcome]'s

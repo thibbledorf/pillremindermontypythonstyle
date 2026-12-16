@@ -32,6 +32,26 @@ object VoiceList {
     const val NETWORK_SUFFIX = " (network)"
     const val NOT_INSTALLED_SUFFIX = " (not installed on this phone)"
 
+    /** Button label (Duck 2026-12-15 21:39). */
+    const val CLEAR_SAVED_VOICE = "Clear saved voice"
+
+    /**
+     * Show the "Clear saved voice" button (Duck 2026-12-15 21:39): only when the saved config
+     * has a voice_name, the voice list has finished loading but could not be read (so the
+     * pulldown is hidden), and the form's voice_name is not already cleared.
+     * [voicesRead] is false while the list is still loading.
+     */
+    fun showClearSavedVoice(
+        voicesRead: Boolean,
+        voices: List<VoiceInfo>?,
+        savedName: String,
+        formName: String,
+    ): Boolean =
+        voicesRead &&
+            savedName.isNotBlank() &&
+            formName.isNotBlank() &&
+            build(voices, savedName) == null
+
     /**
      * Pulldown options, or null when no installed voice could be read: the Settings screen
      * then shows only the accent and gender radio buttons, as before.

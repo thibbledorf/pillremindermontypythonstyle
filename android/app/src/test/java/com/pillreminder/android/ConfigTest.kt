@@ -15,7 +15,7 @@ class ConfigTest {
           "cache_max" : 150,
           "catch_up_minutes" : 120,
           "give_up_minutes" : 45,
-          "location" : "Sebring, FL",
+          "location" : "New York, NY",
           "malady" : "Essential tremor",
           "min_volume" : 70,
           "news_and_weather" : false,

@@ -177,10 +177,10 @@ class SettingsFormTest {
     @Test
     fun fallbackComesFromLastSavedConfigNotFileOnDisk() {
         // base (file on disk) supplies keys the form does not show; fallbacks come from saved.
-        val base = saved.copy(location = "Sebring", repeatSeconds = 30)
+        val base = saved.copy(location = "New York, NY", repeatSeconds = 30)
         val out = clean.copy(repeatSeconds = "abc").save(base, saved)
         assertEquals(saved.repeatSeconds, out.config.repeatSeconds)
-        assertEquals("Sebring", out.config.location)
+        assertEquals("New York, NY", out.config.location)
         assertEquals(saved.repeatSeconds.toString(), out.form.repeatSeconds)
     }
 

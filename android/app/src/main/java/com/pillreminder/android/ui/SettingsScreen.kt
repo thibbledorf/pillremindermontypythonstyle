@@ -175,6 +175,10 @@ fun SettingsScreen(vm: SettingsViewModel) {
                 // Installed voices from the TTS engine; null (not read) leaves only the radios.
                 val voiceOptions = VoiceList.build(vm.installedVoices, original.voiceName)
                 if (voiceOptions != null) VoicePulldown(voiceOptions, voiceName) { voiceName = it }
+                // List unreadable but a voice_name is saved: let it be cleared (an unsaved edit).
+                if (VoiceList.showClearSavedVoice(vm.voicesRead, vm.installedVoices, original.voiceName, voiceName)) {
+                    OutlinedButton(onClick = { vm.clearVoiceName() }) { Text(VoiceList.CLEAR_SAVED_VOICE) }
+                }
                 NumberField("Speech rate (words/min, 175 = normal)", speechRate) { speechRate = it }
                 NumberField("Minimum alarm volume % (0 = leave alone)", minVolume) { minVolume = it }
                 OutlinedButton(onClick = {

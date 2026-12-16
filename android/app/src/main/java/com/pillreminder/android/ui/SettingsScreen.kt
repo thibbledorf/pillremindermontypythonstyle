@@ -21,8 +21,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -30,7 +35,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +53,9 @@ import com.pillreminder.android.phrases.Phrases
 import com.pillreminder.android.phrases.SecretStore
 import com.pillreminder.android.reminder.ReminderEngine
 import com.pillreminder.android.speech.Speaker
+import com.pillreminder.android.speech.VoiceCatalog
+import com.pillreminder.android.speech.VoiceList
+import com.pillreminder.android.speech.VoiceOption
 import java.util.Locale
 
 @Composable
@@ -68,6 +79,14 @@ fun SettingsScreen(vm: SettingsViewModel) {
     var ollamaModel by vm::ollamaModel
     var apiKeyInput by vm::apiKeyInput
     var hasKey by vm::hasKey
+
+    // Read the installed voices once per ViewModel, with a TTS instance of its own.
+    LaunchedEffect(vm) {
+        if (!vm.voicesRead) {
+            vm.installedVoices = VoiceCatalog.load(context)
+            vm.voicesRead = true
+        }
+    }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -153,13 +172,9 @@ fun SettingsScreen(vm: SettingsViewModel) {
                 RadioGroup(Config.VOICE_ACCENTS, accent) { accent = it }
                 Text("Gender (only if the installed voices say so in their name)")
                 RadioGroup(Config.VOICE_GENDERS, gender) { gender = it }
-                OutlinedTextField(
-                    value = voiceName,
-                    onValueChange = { voiceName = it },
-                    label = { Text("Exact Android voice name (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                // Installed voices from the TTS engine; null (not read) leaves only the radios.
+                val voiceOptions = VoiceList.build(vm.installedVoices, original.voiceName)
+                if (voiceOptions != null) VoicePulldown(voiceOptions, voiceName) { voiceName = it }
                 NumberField("Speech rate (words/min, 175 = normal)", speechRate) { speechRate = it }
                 NumberField("Minimum alarm volume % (0 = leave alone)", minVolume) { minVolume = it }
                 OutlinedButton(onClick = {
@@ -245,6 +260,10 @@ fun SettingsScreen(vm: SettingsViewModel) {
                     OutlinedButton(onClick = { exportLauncher.launch("config.json") }) { Text("Export…") }
                 }
             }
+            OutlinedButton(
+                onClick = { toast(context, HomeShortcut.message(HomeShortcut.request(context))) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(HomeShortcut.LABEL) }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -293,6 +312,37 @@ private fun RadioGroup(options: List<String>, selected: String, onSelect: (Strin
             ) {
                 RadioButton(selected = o == selected, onClick = { onSelect(o) })
                 Text(o)
+            }
+        }
+    }
+}
+
+/** Voice pulldown (Duck 2026-12-15): replaces the free-text voice name field. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoicePulldown(options: List<VoiceOption>, voiceName: String, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = VoiceList.selected(options, voiceName)
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        OutlinedTextField(
+            value = selected.label,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("Android voice") },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth(),
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for (o in options) {
+                DropdownMenuItem(
+                    text = { Text(o.label) },
+                    onClick = {
+                        onSelect(o.value)
+                        expanded = false
+                    },
+                )
             }
         }
     }

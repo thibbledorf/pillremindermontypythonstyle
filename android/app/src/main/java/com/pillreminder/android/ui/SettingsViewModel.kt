@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import com.pillreminder.android.config.Config
 import com.pillreminder.android.config.ConfigStore
 import com.pillreminder.android.phrases.SecretStore
+import com.pillreminder.android.speech.VoiceInfo
 
 /**
  * The fields of the Settings form that "Save settings" writes to config.json, as text.
@@ -194,6 +195,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     var ollamaModel by mutableStateOf("")
     var apiKeyInput by mutableStateOf("")
     var hasKey by mutableStateOf(false)
+
+    /** Voices read from the TTS engine for the voice pulldown; null if not read (yet). */
+    var installedVoices by mutableStateOf<List<VoiceInfo>?>(null)
+    var voicesRead by mutableStateOf(false)
 
     /** True while the "Invalid number" popup is shown. Kept here so it survives a rotation. */
     var invalidNumberPopup by mutableStateOf(false)

@@ -140,6 +140,9 @@ class SpeechService : Service(), TextToSpeech.OnInitListener {
         if (tts == null) {
             tts = TextToSpeech(applicationContext, this)
         } else if (ready) {
+            // The service may still be running from the last request: use the voice settings
+            // saved since then, not the ones read when the engine started.
+            tts?.let { applySettings(it, ConfigStore.current(this)) }
             flush()
         }
     }
@@ -158,8 +161,7 @@ class SpeechService : Service(), TextToSpeech.OnInitListener {
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
         engine.setAudioAttributes(attributes)
-        applyVoice(engine, cfg)
-        engine.setSpeechRate(VoicePicker.rateFor(cfg.speechRate))
+        applySettings(engine, cfg)
         ensureAudible(cfg.minVolume)
         requestFocus(attributes)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -195,6 +197,12 @@ class SpeechService : Service(), TextToSpeech.OnInitListener {
         pending.clear()
         handler.removeCallbacks(deadline)
         handler.postDelayed(deadline, (budgetSeconds * 1000).toLong())
+    }
+
+    /** Voice and rate from [cfg]; run at engine start and again on each later speak request. */
+    private fun applySettings(engine: TextToSpeech, cfg: Config) {
+        applyVoice(engine, cfg)
+        engine.setSpeechRate(VoicePicker.rateFor(cfg.speechRate))
     }
 
     private fun applyVoice(engine: TextToSpeech, cfg: Config) {

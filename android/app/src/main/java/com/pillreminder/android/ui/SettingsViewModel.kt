@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import com.pillreminder.android.config.Config
 import com.pillreminder.android.config.ConfigStore
 import com.pillreminder.android.phrases.SecretStore
+import com.pillreminder.android.speech.VoiceInfo
 
 /**
  * The fields of the Settings form that "Save settings" writes to config.json, as text.
@@ -49,6 +50,9 @@ data class SettingsForm(
         ollamaUrl = ollamaUrl.trim(),
         ollamaModel = ollamaModel.trim(),
     )
+
+    /** The form after "Clear saved voice": voice_name empty, so accent and gender apply once saved. */
+    fun withVoiceCleared(): SettingsForm = copy(voiceName = "")
 
     private fun int(t: String): String = t.trim().let { s -> s.toIntOrNull()?.toString() ?: s }
 
@@ -195,6 +199,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     var apiKeyInput by mutableStateOf("")
     var hasKey by mutableStateOf(false)
 
+    /** Voices read from the TTS engine for the voice pulldown; null if not read (yet). */
+    var installedVoices by mutableStateOf<List<VoiceInfo>?>(null)
+    var voicesRead by mutableStateOf(false)
+
     /** True while the "Invalid number" popup is shown. Kept here so it survives a rotation. */
     var invalidNumberPopup by mutableStateOf(false)
 
@@ -209,6 +217,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Discard on the unsaved-changes bar: drop the edits and reload the saved config. */
     fun discard() = reload()
+
+    /** "Clear saved voice": an unsaved edit; Save writes voice_name = "", Discard restores it. */
+    fun clearVoiceName() = setForm(form().withVoiceCleared())
 
     /**
      * Apply a save: the written config becomes the new baseline, the form shows [outcome]'s
